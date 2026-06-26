@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Sealed Nested-Substrate Deployment Declaration",
+  "description": "Machine-checkable sealed declaration consumed by deploy_score.py. The declaration carries the FULL substrate (lower + upper dynamics, coupling nu, sealed IE horizon max_len); deploy_score builds the scored Sub objects FROM this substrate, so the declared dynamics ARE the scored dynamics (no decoupled fiction). deploy_score.validate() is the AUTHORITATIVE runtime enforcer and is STRICTER than this schema can express. This schema rejects the structural / typing errors JSON-Schema can express (unknown fields at the top / ledger / substrate / side / provenance levels (the event object is intentionally open, additionalProperties true, so only its presence is enforced — its content is deployment-semantic), missing required keys, wrong primitive types, empty strings, out-of-range max_len); the runtime ADDITIONALLY enforces cross-field constraints NOT expressible here: bool/float numerics are rejected (True==1 and 3.0==Fraction(3) traps); capacities must be POSITIVE and burdens NON-NEGATIVE; edge endpoints must be declared states; NO list field silently collapses — map-valued nu + burden reject duplicate keys (silent last-wins dict-collapse forbidden) and set-valued states + edges + K reject duplicate elements (silent set()-collapse forbidden); each declared burden edge must be a declared edge; nu must map every lower state EXACTLY ONCE (total, no duplicate lower-key silently collapsed) into a declared upper state AND be injective / monic (distinct lower states map to distinct upper states) and an edge- and K-preserving AdmDyn-morphism (each declared lower edge maps to a declared upper edge; each lower.K state maps into upper.K); states must be unique; strings must contain no control / zero-width (format) character anywhere and be non-blank; and max_len is bounded BOTH in length and in branching x length (an over-branching substrate whose edge-path count would exceed the enumeration budget is refused before scoring — a DoS guard). One documented asymmetry: upper.K is IE-inert (the IE-stage reads the upper only via survival margin + trajectory-membership); lower.K drives the verdict. Where this schema and the runtime could disagree, the runtime wins and is the security boundary. NOTE: observation_channels is a DECLARATION check (non-empty list of channels), NOT a semantic completeness audit. admit_and_score() is the IE-STAGE only; full_admission() COMBINES it with caller-supplied cross-observable-stress and BC-portability-audit results (it does not itself run those harnesses).",
+  "type": "object",
+  "required": ["pair_id", "sealed_before_event", "ledger", "substrate", "event", "observation_channels"],
+  "additionalProperties": false,
+  "properties": {
+    "pair_id": {"type": "string", "minLength": 1},
+    "sealed_before_event": {"type": "boolean", "const": true, "description": "Must be boolean true (a truthy string is rejected by the runtime)."},
+    "ledger": {
+      "type": "object",
+      "description": "Sealing PROVENANCE per quantity (NOT the numeric values — those live in substrate). Exactly the seven keys below; unknown ledger entries are rejected (post-hoc decoration forbidden).",
+      "required": ["Phi_S", "C_S", "Phi_i", "C_i", "Adm_i", "nu", "M_i"],
+      "additionalProperties": false,
+      "properties": {
+        "Phi_S": {"$ref": "#/definitions/ledger_entry"},
+        "C_S": {"$ref": "#/definitions/ledger_entry"},
+        "Phi_i": {"$ref": "#/definitions/ledger_entry"},
+        "C_i": {"$ref": "#/definitions/ledger_entry"},
+        "Adm_i": {"$ref": "#/definitions/ledger_entry"},
+        "nu": {"$ref": "#/definitions/ledger_entry"},
+        "M_i": {"$ref": "#/definitions/ledger_entry"}
+      }
+    },
+    "substrate": {
+      "type": "object",
+      "description": "The SINGLE source of the scored dynamics. deploy_score builds the upper/lower Sub objects and the coupling from here.",
+      "required": ["lower", "upper", "nu", "max_len"],
+      "additionalProperties": false,
+      "properties": {
+        "lower": {"$ref": "#/definitions/side"},
+        "upper": {"$ref": "#/definitions/side"},
+        "nu": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}},
+          "description": "Coupling as a list of [lower_state, upper_state] pairs. Runtime ADDITIONALLY enforces ν is a monic AdmDyn-morphism (Def 2.2): each lower_state is a declared lower state, each upper_state a declared upper state, lower keys are UNIQUE, the map is TOTAL on the lower states (no duplicate lower-key silently collapsed), INJECTIVE / monic (distinct lower states map to distinct upper states), and edge- and K-preserving (each declared lower edge maps to a declared upper edge; each lower.K state maps into upper.K)."
+        },
+        "max_len": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "SEALED Independent-Exhaustion horizon (not a free scoring knob); bounded to keep enumeration finite."}
+      }
+    },
+    "event": {
+      "type": "object", "minProperties": 1,
+      "description": "Event protocol (REQUIRED, presence enforced): which upper action is applied, how it is held fixed across matched conditions, what counts as the same event. Content is deployment-semantic; only presence is machine-enforced.",
+      "additionalProperties": true
+    },
+    "observation_channels": {
+      "type": "array", "minItems": 1,
+      "items": {"type": "string", "minLength": 1},
+      "description": "Non-empty list of non-blank channel names. DECLARATION check only, not semantic completeness."
+    }
+  },
+  "definitions": {
+    "ledger_entry": {
+      "type": "object",
+      "required": ["measured_by", "unit", "frozen_before_event"],
+      "additionalProperties": false,
+      "properties": {
+        "measured_by": {"type": "string", "minLength": 1, "description": "Measurement / construction procedure (non-blank string)."},
+        "unit": {"type": "string", "minLength": 1},
+        "frozen_before_event": {"type": "boolean", "const": true, "description": "Must be boolean true; a truthy string such as 'no' is rejected (anti-post-hoc guarantee)."},
+        "sampling_rate": {"type": "string"},
+        "failure_threshold": {"type": ["string", "integer"]}
+      }
+    },
+    "side": {
+      "type": "object",
+      "required": ["states", "edges", "burden", "K", "C"],
+      "additionalProperties": false,
+      "properties": {
+        "states": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "edges": {"type": "array", "uniqueItems": true, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}},
+                  "description": "List of [a, b] string-pairs, no duplicate edge (set-valued — silent set()-collapse forbidden). Runtime enforces both endpoints are declared states."},
+        "burden": {
+          "type": "array",
+          "items": {"type": "array", "minItems": 2, "maxItems": 2,
+                    "items": [{"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}},
+                              {"type": ["integer", "string"], "minimum": 0}]},
+          "description": "List of [edge, value] pairs. value is a non-negative int or rational-string (e.g. '5' or '5/3'); float/bool rejected by the runtime. Runtime enforces each edge is a declared edge AND no duplicate burden-edge (map-valued — silent last-wins dict-collapse forbidden)."
+        },
+        "K": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"},
+              "description": "Non-empty list of declared states, no duplicates (runtime enforces subset of states)."},
+        "C": {"type": ["integer", "string"], "exclusiveMinimum": 0,
+              "description": "Positive capacity as int or rational-string. float/bool rejected by the runtime (3.0==Fraction(3) and True==1 traps); zero/negative rejected."}
+      }
+    }
+  }
+}
