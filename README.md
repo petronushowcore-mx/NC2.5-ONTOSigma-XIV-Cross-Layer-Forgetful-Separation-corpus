@@ -4,10 +4,10 @@ This repository contains four interlocking works from the NC2.5 (Navigational Cy
 
 > **Status (read first).** This bundle is a *class-conditional formal programme with executable witnesses*. XIV.1 / XIV.2 / XIV.3 are *derived theorems only within their specified categorical / finite-state classes* and *structural statements under operational test* outside them; the canonical walker-and-swarm pair is an **Illustration**, not a physical or deployment witness. The deployment-protocol node is **candidate-level only** (a sealed-declaration admission gate + scorer), not physical measurement. The harness supplies **executable witnesses / regression checks** — it is **not** a proof-assistant formalisation, and the deployment audit artifacts are trusted, shape- and binding-checked records, **not** content-verified evidence. No physically-confirmed cross-layer result is claimed.
 
-**Author:** Maksim Barziankou (MxBv)
-**Affiliation:** The Urgrund Laboratory
-**License:** CC BY-NC-ND 4.0
-**Bundle DOI:** 10.17605/OSF.IO/KAGMH (single OSF deposit covering all four corpus works + the robustness companion + the deployment-protocol node + verification harness as one citable unit)
+**Author:** Maksim Barziankou (MxBv)  
+**Affiliation:** The Urgrund Laboratory  
+**License:** CC BY-NC-ND 4.0  
+**Bundle DOI:** 10.17605/OSF.IO/KAGMH (single OSF deposit covering all four corpus works + the robustness companion + the deployment-protocol node + verification harness as one citable unit)  
 **Axiomatic core anchor:** NC2.5 v2.1, DOI 10.17605/OSF.IO/NHTC5
 
 ## Contents
