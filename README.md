@@ -10,6 +10,29 @@ This repository contains four interlocking works from the NC2.5 (Navigational Cy
 **Bundle DOI:** 10.17605/OSF.IO/KAGMH (single OSF deposit covering all four corpus works + the robustness companion + the deployment-protocol node + verification harness as one citable unit)  
 **Axiomatic core anchor:** NC2.5 v2.1, DOI 10.17605/OSF.IO/NHTC5
 
+### Run it
+
+Python 3, standard library only, nothing to install:
+
+```bash
+python harness/finite_state_harness.py
+python harness/check_bundle_consistency.py
+```
+
+**What a green run establishes.** The nine propositions of the formal companion,
+verified by finite enumeration on the toy of §7.1 and on materialised members of
+the §7.7 parametric family — with arithmetic certificates, in under a second — and
+zero drift between the documents and the code, checked over the whole bundle.
+
+**What it does not establish.** Anything above the status this corpus declares for
+itself. On the page's own taxonomy — *Illustration → Model witness → Deployment
+candidate → Deployment witness → Falsifier* — the canonical walker-swarm pair
+stands at **Illustration**, with no sealed measurement declarations, and the §7.1
+toy and §7.7 family are *Model witnesses*. A finite enumeration over declared
+models is not a measurement of a deployed system.
+
+---
+
 ## Contents
 
 | # | File | Role |
