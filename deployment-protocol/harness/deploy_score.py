@@ -5,11 +5,11 @@ NEW deployment-side node (NOT part of the sealed XIV bundle core). It operationa
 deployment discipline of the formal companion as a runnable gate. The scored substrate is BUILT FROM
 the sealed declaration — every scored quantity (states, edges, burden, capacities, coupling ν, IE
 horizon max_len) is taken from the declaration and well-formedness-checked, so nothing scored is a
-decoration decoupled from the declaration. ONE documented asymmetry (not a silent divergence — a teeth
-test pins it): the IE-stage reads the UPPER substrate only through its survival margin (τ = C − Φ) and
-trajectory-membership, so the upper's viability kernel `upper.K` is built into the upper substrate but
-does NOT move the IE verdict — it is reserved for the viability layer, not the IE-stage. The LOWER `K`
-does drive the verdict (lower exhaustion within its kernel).
+decoration decoupled from the declaration. Validation requires the image of lower.K to lie in upper.K.
+On valid declarations, numerical IE scoring reads the UPPER substrate through its survival margin
+(τ = C − Φ) and trajectory-membership; changing upper.K while preserving validation does not change
+the score. The LOWER K selects admissible exhaustion trajectories and can change the score.
+Existing checks exercise both K-preservation rejection and upper.K scoring invariance.
 
     sealed declaration (carries the FULL substrate + sealing provenance)
         -> validate()        (strict substrate WELL-FORMEDNESS gate; never crashes; no decoration)
@@ -309,8 +309,11 @@ def validate(decl):
         extra_s = set(sub) - set(_SUB_KEYS)
         if extra_s:
             reasons.append(f"substrate has unknown field(s) {sorted(extra_s)} (no decoration permitted)")
-        reasons += _validate_side(sub.get("lower"), "lower")
-        reasons += _validate_side(sub.get("upper"), "upper")
+        side_reasons = (_validate_side(sub.get("lower"), "lower")
+                        + _validate_side(sub.get("upper"), "upper"))
+        reasons += side_reasons
+        if side_reasons:
+            return False, reasons  # Later state/edge/K reads require well-formed sides.
         lo_states = {s for s in ((sub.get("lower") or {}).get("states", []) if isinstance(sub.get("lower"), dict) else []) if isinstance(s, str)}
         up_states = {s for s in ((sub.get("upper") or {}).get("states", []) if isinstance(sub.get("upper"), dict) else []) if isinstance(s, str)}
         nu = sub.get("nu")
@@ -391,6 +394,30 @@ def validate(decl):
 
 
 # ----------------------------------------------------------------- admission (IE-stage) + full
+def _positive_path_bound(lower):
+    """Longest admissible positive path in EDGES, after the reduction DAG check.
+
+    The declaration builder uses stay-in-K; zero self-loops are removed. This
+    helper is only called on that validated, recognized finite-reduction class.
+    """
+    outgoing = {x: [] for x in lower.K}
+    incoming = {x: 0 for x in lower.K}
+    for a, b in lower.E:
+        if a in lower.K and b in lower.K and lower.phi_edge((a, b)) > 0:
+            outgoing[a].append(b)
+            incoming[b] += 1
+    ready = [x for x in incoming if incoming[x] == 0]
+    distance = {x: 0 for x in lower.K}
+    while ready:
+        a = ready.pop()
+        for b in outgoing[a]:
+            distance[b] = max(distance[b], distance[a] + 1)
+            incoming[b] -= 1
+            if incoming[b] == 0:
+                ready.append(b)
+    return max(distance.values(), default=0)
+
+
 def admit_and_score(decl):
     """IE-STAGE. Builds the scored substrate FROM the declaration (declared == scored) and classifies
        by Independent-Exhaustion. NEVER raises: a malformed declaration that slips past validation is
@@ -399,18 +426,18 @@ def admit_and_score(decl):
     if not ok:
         return {"verdict": "REJECTED (under-declared)", "reasons": reasons, "ie_admitted": False, "stage": "validation"}
     certified_role_bound = False
+    reduction_horizon = None
     try:
         sub = decl["substrate"]
         upper, lower = _build_sub(sub["upper"]), _build_sub(sub["lower"])
         nu = {a: b for a, b in sub["nu"]}
         m = m_IE(upper, lower, nu, sub["max_len"])
         if m is None:
-            # Absence of an IE witness within the SEALED horizon is NOT global no-IE in general — bounded
-            # enumeration certifies the full (unbounded) class ONLY inside the finite-reduction class
-            # (Theorem R, robustness companion): the lower's positive edges acyclic + every zero-burden edge
-            # a self-loop, AND ν maps those zero-loops to declared zero-burden upper self-loops. Outside the
-            # class it is a TRUNCATED result, not a ROLE-BOUND certificate.
-            certified_role_bound = in_reduction_class(lower) and nesting_respects_zero_loops(upper, lower, nu)
+            # The recognizers establish the supported reduction assumptions; the
+            # sealed enumeration must ALSO cover the longest positive path in edges.
+            if in_reduction_class(lower) and nesting_respects_zero_loops(upper, lower, nu):
+                reduction_horizon = _positive_path_bound(lower)
+                certified_role_bound = sub["max_len"] >= reduction_horizon
     except Exception as e:                                       # belt-and-suspenders: gate never crashes
         return {"verdict": f"REJECTED (build/score error: {type(e).__name__})", "reasons": [str(e)],
                 "ie_admitted": False, "stage": "build"}
@@ -418,18 +445,24 @@ def admit_and_score(decl):
         if certified_role_bound:
             return {"verdict": "ROLE-BOUND / out-of-scope — CERTIFIED (no IE in the finite-reduction class, Theorem R)",
                     "m_IE": None, "ie_admitted": False, "role_bound_certified": True, "stage": "IE",
-                    "note": "No IE witness up to the sealed horizon AND the pair is in the finite-reduction class, so "
-                            "bounded enumeration certifies global no-IE (Theorem R). No XIV deployment claim."}
-        return {"verdict": "NO_IE_WITNESS_WITHIN_SEALED_HORIZON (role-bound NOT certified — pair outside the finite-reduction class)",
+                    "reduction_horizon": reduction_horizon,
+                    "note": "No IE witness up to the sealed horizon, the pair meets the supported finite-reduction "
+                            "assumptions, AND max_len covers the positive-path bound in edges (Theorem R). "
+                            "This certifies global no-IE on that declared class. No XIV deployment claim."}
+        gap = ("finite-reduction assumptions not established" if reduction_horizon is None else
+               f"sealed horizon {sub['max_len']} is below the required {reduction_horizon} edges")
+        return {"verdict": "NO_IE_WITNESS_WITHIN_SEALED_HORIZON (role-bound NOT certified)",
                 "m_IE": None, "ie_admitted": False, "role_bound_certified": False, "stage": "IE",
-                "note": "No IE witness up to the sealed horizon, but the pair is NOT in the finite-reduction class — absence "
-                        "within the horizon does not certify global no-IE (a longer horizon could change the verdict). "
-                        "Truncated result, not a ROLE-BOUND certificate."}
+                "reduction_horizon": reduction_horizon,
+                "note": "No IE witness up to the sealed horizon; " + gap + ". Absence within this horizon "
+                        "does not certify global no-IE. Truncated result, not a ROLE-BOUND certificate."}
     band = "ROBUST" if m > 0 else "BOUNDARY-FRAGILE"
     return {"verdict": f"IE-ADMITTED — {band}", "m_IE": m, "ie_admitted": True, "stage": "IE",
             "note": "IE-stage only; a complete candidate packet also needs cross-observable stress + BC audit (full_admission).",
             "falsifiers": [
-                "a sealed perturbation below m_IE flips the IE verdict (would refute the FD-1 stability margin; a perturbation above m_IE is outside the guarantee and need not flip)",
+                "with skeleton and admissibility fixed, an IE-losing perturbation smaller than m_IE in each "
+                "margin coordinate (u, ell), or smaller than m_IE/2 in the four-scalar sup norm, would refute "
+                "FD-1; perturbations outside these strict bounds need not flip the verdict",
                 "a preregistered adequate survey finds no asymmetric load event on this pair",
                 "the imposed cross-layer effect varies under a matched-pair source-localisation change (kills XIV.2)",
             ]}
@@ -479,6 +512,7 @@ def _audit_pass(artifact, decl, expected_kind):
        not recomputed (content re-verification is producer-coupled future work)."""
     return (isinstance(artifact, dict)
             and artifact.get("artifact_status") == "ACCEPTED"
+            and isinstance(artifact.get("audit_outcome"), str)
             and artifact.get("audit_outcome") in _OUTCOME_ALLOW.get(expected_kind, frozenset())
             and artifact.get("pair_id") == decl.get("pair_id")
             and artifact.get("declaration_sha256") == declaration_sha256(decl)
@@ -672,7 +706,58 @@ def _meta_invariants():
           "classified + toothed, so declared≠scored cannot silently reappear.")
 
 
+def _reduction_checks():
+    d = _decl(c_i=2, max_len=1)
+    for side, states, cap in (("lower", "abc", 2), ("upper", "xyz", 10)):
+        edges = [[states[0], states[1]], [states[1], states[2]]]
+        d["substrate"][side] = {"states": list(states), "edges": edges,
+                                "burden": [[e, "1"] for e in edges], "K": list(states), "C": cap}
+    d["substrate"]["nu"] = [["a", "x"], ["b", "y"], ["c", "z"]]
+    short = admit_and_score(d)
+    check(short.get("role_bound_certified") is False and short.get("reduction_horizon") == 2,
+          "D-REDUCTION-HORIZON: one edge cannot certify absence of a two-edge IE witness")
+    d["substrate"]["max_len"] = 2
+    found = admit_and_score(d)
+    check(found["ie_admitted"] and found["m_IE"] == 0,
+          "D-REDUCTION-IE: the declared second edge reaches boundary IE")
+    d["substrate"]["lower"]["C"] = 100
+    complete = admit_and_score(d)
+    check(complete.get("role_bound_certified") is True and complete.get("reduction_horizon") == 2,
+          "D-REDUCTION-COMPLETE: horizon equal to the edge bound must certify genuine no-IE")
+    # Arbitrarily many zero-loop repetitions add no positive edge to the bound.
+    for side, state in (("lower", "b"), ("upper", "y")):
+        d["substrate"][side]["edges"].append([state, state])
+        d["substrate"][side]["burden"].append([[state, state], "0"])
+    zero = admit_and_score(d)
+    check(zero.get("role_bound_certified") is True and zero.get("reduction_horizon") == 2,
+          "D-REDUCTION-ZERO: zero self-loops must not change the positive-path bound")
+    for side, state in (("lower", "isolated"), ("upper", "image")):
+        d["substrate"][side]["states"].append(state)
+        d["substrate"][side]["K"].append(state)
+    d["substrate"]["nu"].append(["isolated", "image"])
+    check(admit_and_score(d).get("role_bound_certified") is True,
+          "D-REDUCTION-ISOLATED: an isolated admissible state must not raise the required horizon")
+
+
 def selftest():
+    check(validate(_decl())[0] and admit_and_score(_decl())["ie_admitted"],
+          "D-SHAPE-HONEST: well-formed sides must retain validation and IE admission")
+    for side in ("lower", "upper"):
+        for field, value in (("states", None), ("states", 7), ("states", False),
+                             (None, None), (None, 7), (None, []), (None, "bad")):
+            bad = _decl()
+            if field is None:
+                bad["substrate"][side] = value
+            else:
+                bad["substrate"][side][field] = value
+            try:
+                ok, reasons = validate(bad)
+                result = admit_and_score(bad)
+            except Exception as exc:
+                raise AssertionError(f"D-SHAPE-REJECT: malformed {side}/{field} raised {type(exc).__name__}") from exc
+            check(not ok and bool(reasons) and not result["ie_admitted"] and result["stage"] == "validation",
+                  "D-SHAPE-REJECT: malformed side/state containers need named validation rejection")
+    _reduction_checks()
     def _b(mut):
         d = _decl(); mut(d); return d
     def _set(d, path, v):
@@ -888,6 +973,20 @@ def selftest():
                 "artifact_version": "1.0", "result_summary": "audit completed (recorded)"}
     STRESS = _art(d0, "cross_observable_stress")        # audit_outcome defaults to SPLIT_DISCLOSED (honest §6 narrow-negative)
     BC = _art(d0, "bc_portability")
+    check(_audit_pass(STRESS, d0, "cross_observable_stress") and _audit_pass(BC, d0, "bc_portability")
+          and full_admission(d0, STRESS, BC)["candidate_packet_complete"],
+          "D-AUDIT-HONEST: typed bound accepted outcomes must complete the packet")
+    for kind, artifact in (("cross_observable_stress", STRESS), ("bc_portability", BC)):
+        for value in ([], {}, None, 7, False):
+            bad = {**artifact, "audit_outcome": value}
+            try:
+                passed = _audit_pass(bad, d0, kind)
+                packet = (full_admission(d0, bad, BC) if kind == "cross_observable_stress"
+                          else full_admission(d0, STRESS, bad))
+            except Exception as exc:
+                raise AssertionError(f"D-AUDIT-SHAPE: non-string {kind} outcome raised {type(exc).__name__}") from exc
+            check(passed is False and packet["candidate_packet_complete"] is False,
+                  "D-AUDIT-SHAPE: non-string audit outcomes must fail their slot without raising")
     fa_partial = full_admission(d0, observable_audit=STRESS, bc_audit=None)
     check(fa_partial["ie_admitted"] and fa_partial["candidate_packet_complete"] is False and "NOT a complete candidate packet" in fa_partial["verdict"],
           "teeth: IE-admitted but no BC audit artifact -> NOT a complete candidate packet")

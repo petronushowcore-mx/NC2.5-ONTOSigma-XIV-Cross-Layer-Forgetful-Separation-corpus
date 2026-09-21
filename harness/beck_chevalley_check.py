@@ -3,8 +3,8 @@ beck_chevalley_check.py — finite-state Beck-Chevalley defect witness for the c
 adjoint triple of the companion (Theorem 11; Proposition 12.1a of section 12.1-bis).
 
 Theorem 11 gives the cross-layer adjoint triple  exists^nu -| nu^#  -| forall^nu  along ONE
-nesting nu. This file exhibits how that triple behaves under a NestedSub-morphism SQUARE
-(Definition 2.4):
+nesting nu. The named NestedSub fixtures illustrate a morphism square (Definition 2.4);
+separate general-function controls and the random sweep do not require injective nestings:
 
         S_i --nu--> S
         |f_i         |f_S
@@ -32,7 +32,9 @@ partial law.
 
 The functors operate on predicates of WELL-FORMED edge-paths: this witness builds its path
 universe constructively via paths() below, so every predicate ranges over genuine edge-paths
-and the defect computation never counts non-existent trajectories. This is the same edge-path
+and both comparison routines use the SAME four supplied universes. They may be full path
+universes or restricted admissible universes, but must not mix the two (see ERRATA.md).
+For the cyclic toy the displayed universes are bounded, not all finite paths. This is the same edge-path
 well-formedness the main harness enforces by the is_path guard (Definition 2.1; cf.
 negative_tests NC7) — there predicates are checked rather than built constructively.
 
@@ -44,7 +46,7 @@ try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
-from finite_state_harness import check
+from finite_state_harness import check, is_injective
 
 def paths(states, edges, max_len=1):
     """Edge-path universe: single states + edge-paths up to max_len edges."""
@@ -106,8 +108,9 @@ def phi_surjective(sq):
 
 def phi_injective(sq):
     """Whether the comparison map phi is injective. phi surjective + injective = the square is a
-    STRICT pullback; phi surjective but NOT injective = a weak pullback that is not strict — which
-    Proposition 12.1d's 'weak pullback' admits as BC-exact (strictness is not required)."""
+    set-theoretic pullback; surjective but noninjective is possible for general functions.
+    For NestedSub's injective nu, phi is already injective, so this distinction disappears.
+    This tests trajectory sets, not a pullback universal property for budgeted objects."""
     Si, nu, fi = sq["Si"], sq["nu"], sq["fi"]
     ap = lambda fmap, t: tuple(fmap[s] for s in t)
     imgs = [(ap(nu, x), ap(fi, x)) for x in Si]
@@ -135,6 +138,7 @@ TOY_CG = dict(
     fi={"s0": "sg", "s1": "sg"},
     nup={"sg": "u01"})
 
+# GENERAL-FUNCTION control (noninjective nup), not a NestedSub square.
 # (3) NON-PULLBACK merging square: upper merge x,y -> m, with a lower-target state q that has
 # NO f_i-preimage. q is an orphan lower-target STATE; the single lower a covers only (x,p), so
 # the pullback {(x,p),(x,q),(y,p),(y,q)} has three orphaned PAIRS (x,q),(y,p),(y,q) -> defect.
@@ -144,14 +148,15 @@ MERGE = dict(
     nu={"a": "x"}, fS={"x": "m", "y": "m"}, fi={"a": "p"}, nup={"p": "m", "q": "m"})
 
 # (4) WEAK-PULLBACK-NOT-STRICT: phi surjective (BC-exact) but NOT injective — two lower states
-# a, a2 collapse onto the single pullback element (x, p). Demonstrates that Proposition 12.1d's
-# weak-pullback condition is the RIGHT notion: a strict pullback is not required for BC-exactness.
+# a, a2 collapse onto the single pullback element (x, p). This is a GENERAL-FUNCTION control:
+# noninjective nu excludes it from NestedSub, whose comparison is automatically injective.
 WEAK_PB = dict(
     Si=paths(["a", "a2"], []), S=paths(["x"], []),
     Sip=paths(["p"], []), Sp=paths(["m"], []),
     nu={"a": "x", "a2": "x"}, fS={"x": "m"},
     fi={"a": "p", "a2": "p"}, nup={"p": "m"})
 
+# GENERAL-FUNCTION control (noninjective nup), not a NestedSub square.
 # (5) MULTI-ORPHAN merge: a genuinely RICHER defect than MERGE — THREE upper states x,y,z and THREE
 # lower-targets p,q,r all collapse to m, while the single lower a covers only (x,p). The pullback has
 # 3×3 = 9 elements; φ's image is {(x,p)}, so EIGHT pullback pairs are orphaned (vs MERGE's three).
@@ -161,13 +166,38 @@ MULTI_ORPHAN = dict(
     Sip=paths(["p", "q", "r"], []), Sp=paths(["m"], []),
     nu={"a": "x"}, fS={"x": "m", "y": "m", "z": "m"}, fi={"a": "p"}, nup={"p": "m", "q": "m", "r": "m"})
 
-SQUARES = [("identity (exact control, strict pullback)", IDENT, "exact"),
-           ("toy coarse-graining: merge w0,w1 (f_i surjective)", TOY_CG, "report"),
-           ("weak pullback, not strict: phi surjective non-injective", WEAK_PB, "exact"),
-           ("non-pullback merge: orphan lower-target state q", MERGE, "defective"),
-           ("multi-orphan merge: eight orphaned pullback pairs (richer than MERGE)", MULTI_ORPHAN, "defective")]
+# Monic defective square: the upper state y has no lower-source representative.
+# All four skeletons are discrete; Adm contains all paths, Phi=0, C=1. Thus both
+# horizontal maps are Sub-morphisms and both nesting maps are injective.
+MONIC_MERGE = dict(
+    Si=paths(["a"], []), S=paths(["x", "y"], []),
+    Sip=paths(["p"], []), Sp=paths(["m"], []),
+    nu={"a": "x"}, fS={"x": "m", "y": "m"}, fi={"a": "p"}, nup={"p": "m"})
+
+# IDENT and TOY_CG also admit a zero-burden/all-paths/C=1 completion on the
+# graphs listed above. TOY_CG calculations enumerate only the displayed horizon.
+NESTED_SQUARES = [("identity (NestedSub exact control)", IDENT, "exact"),
+                  ("toy coarse-graining (NestedSub bounded paths)", TOY_CG, "report"),
+                  ("monic upper merge (NestedSub defective control)", MONIC_MERGE, "defective")]
+GENERAL_SQUARES = [("general weak pullback, noninjective nu", WEAK_PB, "exact"),
+                   ("general non-pullback merge, noninjective nup", MERGE, "defective"),
+                   ("general multi-orphan merge, noninjective nup", MULTI_ORPHAN, "defective")]
+SQUARES = NESTED_SQUARES + GENERAL_SQUARES
+
+def has_injective_nestings(sq):
+    """Check only the two state-map injectivity conditions; not complete object typing."""
+    return is_injective(sq["nu"]) and is_injective(sq["nup"])
+
+def check_fixture_scopes():
+    """Keep the named monic fixtures separate from nonmonic general-function controls."""
+    for name, sq, _ in NESTED_SQUARES:
+        check(has_injective_nestings(sq), f"BC-SCOPE-NESTED: {name} requires both injective nesting maps")
+        check(phi_injective(sq), f"BC-SCOPE-COMPARISON: {name} must have injective comparison")
+    for name, sq, _ in GENERAL_SQUARES:
+        check(not has_injective_nestings(sq), f"BC-SCOPE-GENERAL: {name} must exercise a nonmonic control")
 
 if __name__ == "__main__":
+    check_fixture_scopes()
     print("Cross-layer Beck-Chevalley defect witness (Theorem 11 + Propositions 12.1a / 12.1d)\n")
     for name, sq, expect in SQUARES:
         ie, iff, Dp, Dm, w = analyse(sq)
@@ -206,11 +236,11 @@ if __name__ == "__main__":
     print(f"\nlibrary taxonomy ({len(SQUARES)} squares): "
           f"exact={[n for n,v in verdicts.items() if v=='exact']}, "
           f"defective={[n for n,v in verdicts.items() if v=='defective']}; "
-          f"WEAK_PB is BC-exact yet weak-not-strict (phi surjective, non-injective) — "
-          f"'weak pullback' in Prop 12.1d is the right notion, not strict pullback.")
+          f"WEAK_PB is a general-function weak-not-strict control outside NestedSub; "
+          f"the NestedSub comparison is injective.")
 
     # Proposition 12.1d random confirmation: BC-exact <=> phi-surjective on a deterministic
-    # (seeded) sweep of random COMMUTING single-state squares (stdlib only, reproducible).
+    # (seeded) sweep of general COMMUTING singleton-path squares, not a NestedSub sweep.
     import random
     random.seed(20260620)
     rs = lambda n: [f"x{k}" for k in range(n)]
@@ -234,10 +264,10 @@ if __name__ == "__main__":
     check(tested == 2000, f"Prop 12.1d random sweep must run 2000 squares, ran only {tested} "
           f"(vacuous-on-empty guard: mismatches==0 would pass trivially if no squares were tested)")
     check(mismatches == 0, f"Prop 12.1d random sweep: {mismatches} mismatches (characterisation broken)")
-    print(f"\nProp 12.1d random sweep: {tested} commuting squares, {mismatches} mismatches "
+    print(f"\nProp 12.1d random sweep: {tested} general commuting squares, {mismatches} mismatches "
           f"(BC-exact <=> phi-surjective confirmed).")
     print("Beck-Chevalley witness: both lax inclusions hold on every square (theorem); "
-          "identity is BC-exact; the non-pullback merge is BC-DEFECTIVE on BOTH sides "
+          "identity is BC-exact; the monic merge is BC-DEFECTIVE on BOTH sides "
           "(D+ false-positive, D- false-negative); and Proposition 12.1d is confirmed — "
           "BC-exact iff the comparison map to the pullback is surjective (weak pullback). "
           "Defect-controlled partial law, not BC-exactness in general (stdlib only, survives -O).")

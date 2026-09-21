@@ -47,8 +47,9 @@ def ie_witnesses(up, dn, nu, max_len=3):
 
 def m_IE(up, dn, nu, max_len=3):
     """IE-robustness margin = max over IE-witnesses of min(u, ℓ).
-       None -> no IE witness (role-bound / out of scope);
-       == 0 -> IE holds but boundary-fragile (best witness saturates u=0 or ℓ=0);
+       None -> no IE witness within max_len (global absence needs a reduction
+               certificate and a sufficient horizon);
+       == 0 -> IE holds but boundary-fragile (best witness has ℓ=0; u is strictly positive);
        >  0 -> IE holds robustly (both margins strictly positive)."""
     ws = ie_witnesses(up, dn, nu, max_len)
     return max((min(u, l) for (_, u, l) in ws), default=None)
@@ -78,11 +79,11 @@ def P_fd1_margin():
             "strict-overshoot m_IE=2 (robust); verdict reads off sign of the margin")
 
 def P_fd1_stability():
-    """With m_IE = m > 0, an additive perturbation of (Φ_i, C_i, Φ_S, C_S) of size < m keeps the
-    IE verdict NESTED. Exhibited on the overshoot pair (m = 2) by perturbing C_s upward by δ
-    (shrinks ℓ = Φ_i − C_i): margin shrinks by EXACTLY δ; δ < m preserves IE, δ = m hits the
-    boundary, δ > m loses it. (The universal-perturbation statement is proved analytically; the
-    harness exhibits the margin and that the flip occurs exactly past m.)"""
+    """Perturb only the lower capacity C_s upward by δ on the overshoot pair (m=2).
+    The margin shrinks by exactly δ: δ<m preserves IE, δ=m reaches the boundary,
+    and δ>m loses it in this example. Theorem 2.3 gives the general bound analytically:
+    radius m in (u, ℓ) coordinates, or m/2 in the four-scalar declaration sup-norm.
+    This routine exercises the one-capacity case."""
     m = m_IE(W, S_over, NU)
     check(m == 2)
     for d in (Fr(1), Fr(3, 2), Fr(19, 10)):                 # δ < m = 2
@@ -182,31 +183,47 @@ def P_fd5_gap():
 # weak pullback). Portability ⟺ BC-exact. (Reuses the bundle's beck_chevalley witness; no duplication.)
 
 def P_fd2_portability():
-    for name, sq, _ in BC.SQUARES:
+    BC.check_fixture_scopes()
+    for name, sq, _ in BC.NESTED_SQUARES:
         _, _, Dp, Dm, _ = BC.analyse(sq)
         defect_free_transport = (not Dp) and (not Dm)
         surj, _ = BC.phi_surjective(sq)
         check(defect_free_transport == surj,
               f"{name}: portability (defect-free pullback-transport) must equal BC-exact (φ-surjective)")
     return ("portability (defect-free ν^#-pullback transport) == BC-exact (weak pullback) on every "
-            "square (identity + toy coarse-graining portable; non-pullback merge not) — Prop 12.1d")
+            "NestedSub fixture (identity + toy coarse-graining portable; monic merge not) — Prop 12.1d")
 
 # ============================================================ FINITE-REDUCTION (harness completeness)
-# Theorem R (companion robustness §5-bis, proved analytically): for the declared class — the lower
-# burden-carrying edges form an ACYCLIC subgraph (positive edges a DAG) and every zero-burden
-# admissible edge is a self-loop — the IE verdict, the margin m_IE, and the XIV.1 cost projections
-# are (R1) invariant under insertion/removal of zero-burden self-loops and (R2) attained at bounded
-# length L* = (longest positive simple path)+1. Hence enumerating admissible paths up to L* CERTIFIES
-# these properties for the full (infinite, when self-loops/cycles are present) admissible universe —
-# the bounded harness is a certificate, not a mere witness. The acyclicity hypothesis is load-bearing:
-# a positive lower cycle makes m_IE keep changing past the class bound L* (it need NOT grow without
-# bound — it may saturate, capped by the shrinking upper budget u; what fails is STABILISATION at L*),
-# so bounded enumeration is incomplete there.
+# Theorem R uses additive nonnegative edge burdens, an acyclic positive lower subgraph,
+# zero lower self-loops with zero upper images, and admissibility preserved by deleting
+# those loops (see ERRATA.md). It bounds finite witnesses by l+ edges, or l+ + 1 states.
+# The supported selectors below are stay-in-K or a complete finite explicit set.
+# General pre-safety alone does not imply deletion closure; custom burden/selector
+# implementations need their own proof and are not certified by this recognizer.
+
+def _additive_burden(sub):
+    """Recognize the standard additive Sub.Phi implementation with nonnegative weights."""
+    return (getattr(sub.Phi, "__func__", None) is Sub.Phi
+            and all(sub.phi_edge(e) >= 0 for e in sub.E))
 
 def in_reduction_class(dn):
-    """Declared-class hypothesis of Theorem R: every zero-burden admissible edge is a self-loop,
-    and the positive (burden-carrying) edges form an acyclic subgraph (no positive cycle / no
-    positive self-loop)."""
+    """Sufficient lower-side reduction conditions on a legitimate Sub declaration.
+
+    Requires standard additive burden and Adm implementations, the positive-edge DAG,
+    zero edges only as self-loops, and a supported selector closed under loop deletion.
+    The upper-side condition is checked separately by nesting_respects_zero_loops.
+    This is not a recognizer for every mathematically equivalent custom implementation.
+    """
+    if not _additive_burden(dn) or getattr(dn.Adm, "__func__", None) is not Sub.Adm:
+        return False
+    if dn.adm_kind == "explicit":
+        for g in dn.adm_set:
+            reduced = g[:1] + tuple(b for a, b in zip(g, g[1:])
+                                    if a != b or dn.phi_edge((a, b)) != 0)
+            if reduced not in dn.adm_set:
+                return False
+    elif dn.adm_kind != "stay_in_K":
+        return False
     pos = [e for e in dn.E if dn.phi_edge(e) > 0]
     if any(a == b for (a, b) in pos):                       # positive self-loop = positive cycle
         return False
@@ -232,7 +249,10 @@ def nesting_respects_zero_loops(up, dn, nu):
     upper self-loop. This is the load-bearing hypothesis on the *upper* side that Lemma 5-bis.2 needs
     for the u-coordinate (not only ℓ) to be invariant under a zero-loop insertion: if the upper image
     self-loop carried positive burden, τ_S(ν_*γ) would change. (Lower-only in_reduction_class does NOT
-    cover this — it is a property of (up, ν).)"""
+    cover this — it is a property of (up, ν).) The upper burden must use the standard
+    nonnegative additive implementation; an arbitrary functional needs a separate proof."""
+    if not _additive_burden(up):
+        return False
     f = nu if callable(nu) else nu.__getitem__
     for (a, b) in dn.E:
         if a == b and dn.phi_edge((a, b)) == 0:
@@ -241,9 +261,38 @@ def nesting_respects_zero_loops(up, dn, nu):
                 return False
     return True
 
+def _check_reduction_scope():
+    states = ["a", "b", "c"]
+    edges = [("a", "b"), ("b", "b"), ("b", "c")]
+    costs = {edges[0]: Fr(1), edges[1]: Fr(0), edges[2]: Fr(1)}
+    g = ("a", "b", "b", "b", "c")
+    windows = {g[i:j] for i in range(len(g)) for j in range(i + 1, len(g) + 1)}
+    late = Sub(states, edges, costs, states, 2, adm_kind="explicit", adm_set=windows)
+    check(not in_reduction_class(late), "R-SCOPE-DELETE: pre-safety without deletion closure must not certify")
+    closed = Sub(states, edges, costs, states, 2, adm_kind="explicit",
+                 adm_set=windows | {("a", "b", "c")})
+    check(in_reduction_class(closed), "R-SCOPE-EXPLICIT: deletion-closed explicit control must certify")
+    standard = Sub(states, edges, costs, states, 2)
+    check(in_reduction_class(standard), "R-SCOPE-STAY: stay-in-K control must certify")
+    changed = Sub(states, edges, costs, states, 2)
+    changed.Phi = lambda path: Fr(len(path) - 1)  # charges the declared zero-cost loop
+    check(not in_reduction_class(changed), "R-SCOPE-PHI: custom lower functional must not certify")
+    check(not nesting_respects_zero_loops(changed, standard, {x:x for x in states}),
+          "R-SCOPE-UPPER: custom upper functional must not certify zero-loop invariance")
+    negative = Sub(states, [("a", "b")], {("a", "b"): Fr(-1)}, states, 2)
+    check(not in_reduction_class(negative), "R-SCOPE-NONNEGATIVE: negative burden must not certify")
+    unknown = Sub(states, edges, costs, states, 2, adm_kind="custom")
+    check(not in_reduction_class(unknown), "R-SCOPE-KIND: unknown selector must not certify")
+    changed = Sub(states, edges, costs, states, 2)
+    changed.Adm = lambda path: path in windows
+    check(not in_reduction_class(changed), "R-SCOPE-ADM: custom selector must not certify")
+
+
 def P_finite_reduction():
-    """Theorem R witness: m_IE / IE / cost are stable above the length bound on the in-class objects
-    (so bounded enumeration is a certificate), and the acyclicity hypothesis is load-bearing."""
+    """Compare m_IE above the reduction bound on the named in-class objects.
+    Its sign/absence also determines IE; no separate cost-projection check is run.
+    The positive-cycle control shows why the acyclicity hypothesis matters."""
+    _check_reduction_scope()
     # In-class: m_IE stable for max_len >= 2 (longest positive simple path = 1 on toy/family/overshoot).
     # The family stability is also the R1 witness: zero-burden self-loop extensions (s_k,s_k)=0 are
     # valid same-value IE witnesses (upper (w_k,w_k)=0 too), so they add no new (u, l) pair.
@@ -271,8 +320,9 @@ def P_finite_reduction():
     m3, m5, m7 = (m_IE(U2, Cyc, nu2, max_len=L) for L in (3, 5, 7))
     check(m3 is not None and m3 < m5 < m7,
           "teeth: out-of-class positive cycle must NOT stabilise at the class bound (m_IE@3 < @5 < @7)")
-    return ("Theorem R: m_IE/IE/cost stable for max_len>=2 on toy, family (n=3,10), overshoot "
-            "(in-class: acyclic positive subgraph + zero self-loops + ν zero-loop-respecting; family "
+    return ("Theorem R: m_IE stable for max_len>=2 on toy, family (n=3,10), overshoot "
+            "(in-class: additive nonnegative burdens, deletion-closed Adm, acyclic positive subgraph, "
+            "zero self-loops + ν zero-loop-respecting; family "
             "stability = R1 zero-loop irrelevance); the acyclicity hypothesis is load-bearing — a "
             "positive lower cycle (out of class) does NOT stabilise at the class bound (m_IE@3<@5<@7), "
             "so bounded enumeration certifies only in-class")
@@ -291,7 +341,7 @@ def selftest():
     need(flipped is None or flipped <= 0, "selftest: a non-admissible (decreasing) reparam must NOT read robust")
     # FD-2 is NON-vacuous: the defect-free predicate has both an exact and a defective square.
     verdicts = []
-    for _, sq, _ in BC.SQUARES:
+    for _, sq, _ in BC.NESTED_SQUARES:
         _, _, Dp, Dm, _ = BC.analyse(sq)
         verdicts.append((not Dp) and (not Dm))
     need(any(verdicts) and not all(verdicts), "selftest: portability check must see BOTH portable and non-portable squares")

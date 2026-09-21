@@ -24,17 +24,21 @@ def rejects(label, criterion_holds):
     check(not criterion_holds, f"{label}: bad case was NOT rejected (criterion has no teeth)")
     return f"[REJECTED] {label}"
 
-class _TaggedSub:
-    """Object of NestedSub_epi (Definition 8.1): a bare substrate with an epistemic-localisation tag.
-    Equality is structural on (bare, tag); the epistemic-forgetful functor E (Theorem 3) forgets the tag.
-    This is a genuine tagged object, NOT a bare Python tuple — so NC6 exercises the non-fullness structure."""
-    def __init__(self, bare, tag): self.bare, self.tag = bare, tag
-    def __eq__(self, o): return isinstance(o, _TaggedSub) and self.bare is o.bare and self.tag == o.tag
-    def __hash__(self): return hash((id(self.bare), self.tag))
+def _localisation_square_commutes(ell_source, ell_target, effects_map, internal_map):
+    """The §4.3 compatibility equation on supplied finite pointed maps.
 
-def _E_forget(t):
-    """Epistemic-forgetful functor E (Theorem 3, faithful-not-full): forgets the tag, returns the bare object."""
-    return t.bare
+    Inputs here are the explicit, basepoint-preserving maps below. This helper
+    checks the square, not the underlying Sub-morphism or a whole category.
+    """
+    return all(ell_target[effects_map[e]] == internal_map[h]
+               for e, h in ell_source.items())
+
+# Finite edge-event restriction of the §7.1 toy, with None as the basepoint.
+# The two extensions differ at (w0,w1); all other declared events are unresolved.
+# This one disagreement obstructs the identity lift in Theorem 3 (§4.4).
+_ELL_SOURCE = {None: None, **{e: None for e in W.E if W.Adm(e)}}
+_ELL_SOURCE[("w0", "w1")] = "h1"
+_ELL_TARGET = {e: None for e in _ELL_SOURCE}
 
 # NC1 — non-injective ν must fail the monic / injective-state-map requirement (Definition 2.2).
 def NC1():
@@ -79,17 +83,28 @@ def NC5():
     exhausts_under_inflated = (S_inflated.tau(e_dn) <= 0) # tau = 6-3 = 3 > 0 -> sealed IE witness destroyed
     return rejects("NC5 post-hoc capacity inflation destroys the sealed IE witness (Remark 2.7)", exhausts_under_inflated)
 
-# NC6 — distinct internal tags over the same substrate must give DISTINCT Sub^tag objects
-# (Definition 8.1; the non-fullness witness of Theorem 3 — the tag-probe F^(e) does not factor
-# through E, because (S,h) = (S,h') iff h = h').
+# NC6 — with the bare §7.1 pair fixed, its identity induces identity maps on
+# Effects and Internal. It cannot lift between the two localisation extensions:
+# ell_target o id_Effects != id_Internal o ell_source (§4.3 / Theorem 3).
 def NC6():
-    a, b = _TaggedSub(S, "h_above"), _TaggedSub(S, "h_outside")   # two epistemic extensions of the SAME bare S
-    # Theorem-3 non-fullness witness = the CONJUNCTION: E identifies the two (forgets the tag)...
-    e_identifies = (_E_forget(a) is _E_forget(b))                 # E collapses them -> must be True
-    check(e_identifies, "NC6 setup: E must identify the two tagged objects (else not a non-fullness witness)")
-    # ...while in NestedSub_epi they are DISTINCT objects (the tag-probe does not factor through E).
-    tags_equal = (a == b)                                         # must be False
-    return rejects("NC6 distinct tags collapse (Def 8.1 / Thm 3 non-fullness)", tags_equal)
+    effects_id = {e: e for e in _ELL_SOURCE}
+    internal_id = {None: None, "h1": "h1"}
+    result = rejects("NC6.identity-nonlift",
+                     _localisation_square_commutes(_ELL_SOURCE, _ELL_TARGET,
+                                                   effects_id, internal_id))
+    check(_localisation_square_commutes(_ELL_SOURCE, _ELL_SOURCE,
+                                        effects_id, internal_id),
+          "NC6.identity-control: the identity on one extension must commute")
+    # An unequal pair of localisation maps CAN commute with nonidentity maps.
+    # This is a control of the pointed-square predicate, not a claim that these
+    # maps have been realised as another NestedSub morphism.
+    source = {None: None, "e1": "h1", "e2": "h2"}
+    target = {None: None, "e1": "h3", "e2": "h2"}
+    effects = {None: None, "e1": "e2", "e2": "e1"}
+    internal = {None: None, "h1": "h2", "h2": "h3", "h3": "h1"}
+    check(_localisation_square_commutes(source, target, effects, internal),
+          "NC6.nonidentity-control: unequal localisation maps can form a commuting square")
+    return result + " (Thm 3 square; compatible identity and nonidentity controls pass)"
 
 # NC7 — injective ν that stays INSIDE K_w but maps a lower edge to a NON-edge of the upper
 # skeleton: (s0,s1) -> (w0,w2), with (w0,w2) not in W.E though w0,w2 in K_w. A stay-in-K-only
@@ -105,7 +120,7 @@ def NC7():
 
 NEG = [("NC1 non-injective nu", NC1), ("NC2 K-not-preserved", NC2),
        ("NC3 M-overhead bound", NC3), ("NC4 non-exhausting IE", NC4),
-       ("NC5 post-hoc capacity", NC5), ("NC6 tag collapse", NC6),
+       ("NC5 post-hoc capacity", NC5), ("NC6 identity does not lift", NC6),
        ("NC7 nu maps edge to non-edge", NC7)]
 if __name__ == "__main__":
     import sys; sys.stdout.reconfigure(encoding='utf-8')

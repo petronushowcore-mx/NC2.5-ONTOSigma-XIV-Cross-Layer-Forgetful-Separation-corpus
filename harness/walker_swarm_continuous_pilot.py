@@ -7,7 +7,9 @@ substrate (swarm) carrying coherence-loss cost with vortex-onset step function i
 hand-speed |q̇|. Scans a range of hand-speeds and durations and reports the
 normalised cross-layer cost pair (Φ_w/C_w, Φ_s/C_s), the X+M law in separated
 mode for sub-saturating events (where non-zero M is admissible per Remark 7.7b),
-and the §6.7.1 admission audit at the Model-witness layer.
+and an illustrative §6.7.1 checklist at the Model-witness layer. The code checks
+budget inequalities; nesting and admissibility are supplied by the analytical
+model of companion §11.3, not constructed or validated here.
 
 First-crossing discipline (Definition 3.1): Φ is never capped at C — burden is
 monotone irreversible (Def 2.1) and sealed (Def 2.6 / Remark 2.7). The saturating
@@ -20,7 +22,7 @@ Deployment witness. Upgrade to Deployment candidate / Deployment witness
 requires sealing the declarations against measurement on a physical instance,
 plus channel-completeness audit and fixed-action protocol on the upper action.
 
-Runs in < 1 s. Output: structured table + IE-certification block + §6.7 audit.
+Runs in < 1 s. Output: structured table + IE budget-check block + §6.7 checklist.
 """
 import sys
 try:
@@ -99,26 +101,27 @@ def main():
 
         print(f"{label:<26} | {str(v):>4} | {str(dt):>5} | {str(r_w):>10} | {str(r_s):>10} | {regime}")
 
-    # ----------------------------------------------------------------------------- IE certification (§6.7.1 condition (1))
-    title("Independent-Exhaustion certification (§6.7.1 condition (1))")
+    # ----------------------------------------------------------------------------- IE budget conditions (§6.7.1 condition (1))
+    title("Independent-Exhaustion budget check (§6.7.1 condition (1))")
 
     # Lower-exhaust-while-upper-positive witness: pick v >= v_crit and Δt = C_s / D_max
     v_ie, dt_ie = Fr(3), C_s / D_max   # Δt = 1/2 -> Φ_s(raw) = 10 * 0.5 = 5 = C_s
     ps_ie = Phi_s(v_ie, dt_ie)         # raw = C_s exactly (first crossing)
     pw_ie = Phi_w(v_ie, dt_ie)
 
-    # Real gates (NOT print-only): the IE claim below is BACKED by unconditional raises, so a broken
-    # D_coh / Phi_s (e.g. zero decoherence) turns this block RED instead of printing a false "IE Test
-    # passes". (raise, not assert -> survives python -O; matches the Theorem-6 gate style below.)
+    # These gates check the two budget conditions on the declared event. Nesting
+    # and admissibility belong to the analytical model; no category admission is
+    # certified here. Unconditional raises keep the budget checks active under -O.
     if not (ps_ie == C_s):
-        raise AssertionError(f"IE certification: lower must exhaust at first crossing, Phi_s={ps_ie} != C_s={C_s}")
+        raise AssertionError(f"IE budget check: lower must exhaust at first crossing, Phi_s={ps_ie} != C_s={C_s}")
     if not (pw_ie < C_w):
-        raise AssertionError(f"IE certification: upper budget must stay intact, Phi_w={pw_ie} not < C_w={C_w}")
+        raise AssertionError(f"IE budget check: upper budget must stay intact, Phi_w={pw_ie} not < C_w={C_w}")
 
-    print(f"IE witness trajectory: |q̇| = {v_ie}, Δt = C_s/D_max = {dt_ie}")
+    print(f"Declared IE budget event: |q̇| = {v_ie}, Δt = C_s/D_max = {dt_ie}")
     print(f"  Φ_s(γ_i) raw        = D_max · Δt = {D_max * dt_ie} = C_s = {C_s}: lower exhausted (τ_s = 0)")
     print(f"  Φ_w(ν*γ_i)          = {pw_ie} < C_w = {C_w}: upper budget intact (τ_w > 0)")
-    print(f"  → IE Test passes: nested pair (S_w, S_s, ν) is in NestedSub_nested.")
+    print("  → IE budget conditions pass for the declared numerical event.")
+    print("    Nesting and admissibility are supplied by the analytical model in companion §11.3.")
 
     # ----------------------------------------------------------------------------- §9 X+M law in separated mode (sub-saturating event)
     title("X+M law in separated mode on a sub-saturating event (declared one-unit M-kernel; cf. §9.2)")
@@ -148,10 +151,10 @@ def main():
           f"asymmetric M-overhead = {M_decl}/{C_s} = {M_decl/C_s} of capacity")
 
     # ----------------------------------------------------------------------------- §6.7.1 audit and scope statement
-    title("§6.7.1 deployment-realised-pair audit (illustrative)")
+    title("§6.7.1 deployment-realised-pair checklist (illustrative)")
 
-    print("(1) IE certification:           ✓ exhibited above")
-    print("(2) Sealed declarations:        ✓ (v_crit, D_max, C_w, C_s, μ_post pre-event)")
+    print("(1) IE budget conditions:       checked above; nesting/admissibility supplied analytically")
+    print("(2) Fixed in-code declarations: v_crit, D_max, C_w, C_s, μ_post; no physical sealing")
     print("(3) X / M^cost-sensitivity:     witnessed on sub-saturating event above; the")
     print("                                 separated-mode L_X+M coordinates are stable under")
     print("                                 the declared (C_s, D_max) — sign of the XIV.1")

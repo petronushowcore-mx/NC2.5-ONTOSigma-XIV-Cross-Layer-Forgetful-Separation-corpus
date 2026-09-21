@@ -8,16 +8,17 @@ holds iff the square is BC-exact (a weak pullback). A defective square creates t
 verdicts on worked coarse-graining squares, REUSING the bundle's verified BC witness
 (beck_chevalley_check) — no re-implementation.
 
-Scope (honest): the squares here are the bundle's finite-state coarse-graining examples relabelled as
-deployment model-changes. They demonstrate the audit PROCEDURE and that it discriminates portable from
-non-portable; the deployment-specific squares (toy -> simulation -> physical) remain per-deployment
-future work — this harness fixes the audit, not those squares.
+Scope: the three named monic fixtures below admit NestedSub completions with
+all paths admissible, zero burden and capacity one (see beck_chevalley_check.py).
+TOY_CG is evaluated on its displayed bounded path sets. These are model examples,
+not a physical-deployment audit. audit_row checks the two nesting state maps for
+injectivity; that guard is NOT full object or morphism validation of arbitrary input.
+The core's nonmonic general-function controls remain outside this table.
 
-Teeth: the audit must contain BOTH a portable (BC-exact) and a non-portable (defective) model-change
-(else no discriminating power). Portability here is DEFINED as BC-exactness (so "portability == exact"
-is a renaming, not a discovery); the FAILABLE Prop 12.1d content the harness verifies is that
-BC-exactness equals comparison-map surjectivity — two different routines (BC.analyse defect-route vs
-BC.phi_surjective) reached by distinct code paths — on every square.
+Portability is DEFINED here as BC-exactness (empty defects), not proved equivalent
+to a separately measured deployment property. Prop 12.1d compares the defect and
+comparison-map-surjectivity calculations. On these monic nestings the comparison
+map is injective as well; weak-but-not-strict pullbacks are not NestedSub examples.
 
 check()-based (survives -O), deterministic, stdlib only.
 Run:  PYTHONIOENCODING=utf-8 python3 bc_portability_audit.py
@@ -32,16 +33,18 @@ except Exception:
 from finite_state_harness import check
 import beck_chevalley_check as BC
 
-# Deployment model-changes (fine -> coarse), reusing the bundle's verified squares.
+# Worked monic model changes; their concrete completions are documented in the core.
 AUDIT = [
-    ("identity (no coarse-graining)",              BC.IDENT,        "fine model",  "identical target"),
-    ("merge two lower states (coarse-graining)",   BC.TOY_CG,       "fine pair",   "coarse-grained pair"),
-    ("non-injective collapse (weak pullback)",     BC.WEAK_PB,      "fine pair",   "collapsed pair"),
-    ("orphan-target merge (lossy coarse-graining)", BC.MERGE,       "fine pair",   "coarse-grained pair"),
+    ("identity (monic exact control)", BC.IDENT, "fine model", "identical target"),
+    ("merge two lower states (bounded monic coarse-graining)", BC.TOY_CG, "fine pair", "coarse-grained pair"),
+    ("monic upper merge (missing representative)", BC.MONIC_MERGE, "fine pair", "coarse-grained pair"),
 ]
 
 
+
 def audit_row(name, sq, src, tgt):
+    if not BC.has_injective_nestings(sq):
+        raise ValueError("BC-AUDIT-SCOPE: both nesting state maps must be injective")
     ie, iff, Dp, Dm, _ = BC.analyse(sq)               # also asserts the square commutes
     exact = (not Dp) and (not Dm)
     surj, _ = BC.phi_surjective(sq)
@@ -56,11 +59,21 @@ def rows():
 
 
 def selftest():
-    rs = rows()
+    for name, sq, _ in BC.GENERAL_SQUARES:
+        try:
+            audit_row(name, sq, "general source", "general target")
+        except ValueError as exc:
+            check(str(exc).startswith("BC-AUDIT-SCOPE:"), "BC-AUDIT-NONMONIC: named scope refusal required")
+        else:
+            check(False, "BC-AUDIT-NONMONIC: a general nonmonic square must be refused")
+    try:
+        rs = rows()
+    except ValueError:
+        check(False, "BC-AUDIT-MONIC: the declared monic examples must pass the scope guard")
     portable = [r["portability"] == "PORTABLE" for r in rs]
     # TEETH 1 — discriminating power: BOTH a portable and a non-portable model-change present.
     check(any(portable) and not all(portable),
-          "audit must contain BOTH a portable and a non-portable model-change (else no discrimination)")
+          "BC-AUDIT-DISCRIMINATION: both exact and defective monic model changes are required")
     # TEETH 2 (Prop 12.1d) — two DIFFERENT routines must agree: defect-emptiness (from BC.analyse)
     # equals comparison-map surjectivity (from BC.phi_surjective). They live in the same module (so
     # NOT independent implementations), but they are distinct code paths; agreement is the non-trivial
@@ -70,22 +83,16 @@ def selftest():
         surj, _ = BC.phi_surjective(sq)
         check(((not Dp) and (not Dm)) == surj,
               "Prop 12.1d cross-check: defect-route and surjectivity-route must agree on every square")
-    # TEETH 3 — a weak (non-strict) pullback is still portable: weak-pullback is the right criterion,
-    # strictness is not required (the WEAK_PB row must be PORTABLE).
-    wp = next(r for r in rs if "weak pullback" in r["name"])
-    check(wp["portability"] == "PORTABLE", "weak (non-strict) pullback must be PORTABLE (Prop 12.1d)")
-    print("selftest: BC portability audit has teeth — Prop 12.1d cross-check (defect-route == "
-          "surjectivity-route, two different routines) on every square, both portable and non-portable "
-          "model-changes present, weak-pullback is portable. Portability is DEFINED as BC-exactness; the "
-          "harness VERIFIES the Prop 12.1d equivalence (exactness == surjectivity) on these worked "
-          "squares — it does not prove portability⟺exactness (that is the definition) nor prove it a "
-          "general deployment fact.")
+    print("selftest: monic model-change examples discriminate exact/defective; nonmonic controls refused. "
+          "Prop 12.1d defect-route and surjectivity-route agree on the declared bounded path sets. "
+          "Portability is DEFINED as BC-exactness here; physical deployment remains outside this example.")
+
 
 
 if __name__ == "__main__":
     selftest()
     print()
-    print("§7 portability audit (worked example on the bundle's coarse-graining squares):\n")
+    print("§7 portability audit (worked monic examples on declared path sets):\n")
     print(f"{'model-change':<44}{'weak PB?':<10}{'defect (D+/D-)':<22}portability")
     for r in rows():
         defect = "none" if not r["Dplus"] and not r["Dminus"] else f"{len(r['Dplus'])}+ / {len(r['Dminus'])}- orphaned"

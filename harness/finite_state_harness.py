@@ -1,9 +1,10 @@
 """
 finite_state_harness.py — Finite-state verification harness for the ONTOΣ XIV pair.
 
-Verifies, by finite enumeration + arithmetic certificates over the integer-valued declarations of
+Verifies, by finite enumeration + arithmetic certificates over the exact rational declarations of
 *Cross-Layer Forgetful Separation* (companion) §7.1 / §7.7 / §7.7.7 / §9 / §11.2 / §12,
-nine propositions (9/9). Standard library only. Deterministic. Runtime < 1 s.
+nine core checks (9/9): finite instances and arithmetic certificates.
+Standard library only. Deterministic. Runtime < 1 s.
 
   P1  §7.1 typing            — Definitions 2.1 / 2.2 hold on the toy declarations
   P2  Proposition 7.2        — Independent-Exhaustion (Definition 3.1 (a)–(d))
@@ -11,7 +12,7 @@ nine propositions (9/9). Standard library only. Deterministic. Runtime < 1 s.
   P4  Proposition 7.5        — parametric family: ∀ε on an ε-grid, n_ε = ⌈1/ε⌉+1
   P5  Theorem 5 (ii)         — X-aggregated L_{X+M} ≡ un-normalised pairing (= Φ× on the capacity-1 family)
   P6  Theorem 6 + Toy-M      — admissible-overhead bound; C_s=5 witness; C_s=3 violation flagged
-  P7  Theorem 11             — both adjunctions, full enumeration on the powerset lattices
+  P7  Powerset instance      — both generic adjunctions; does not construct A(D) of Theorem 11
   P8  Algorithm 11.7         — exact viability over-approximation on the toy; emptiness certificate
   P9  Proposition 7.5b       — M-enabled variant of the §7.7 family: universal-∀ε with M_default = 1 > 0
                                on every member, Theorem 6 bound binding at equality (C^{n,M}_s = 2)
@@ -32,8 +33,8 @@ def check(cond, msg="check failed"):
 
 # ----------------------------------------------------------------------------- core model
 def is_path(sub, traj):
-    """A trajectory is a well-formed edge-path iff every visited state is a declared state of
-    `sub` AND every consecutive pair is a declared edge (a single-state trajectory is a path iff
+    """A trajectory is a well-formed edge-path iff it is nonempty, every visited state belongs to
+    `sub.X`, AND every consecutive pair is a declared edge (a single-state trajectory is a path iff
     its one state is in `sub.X` — there are no edges to check). Definition 2.1 makes Adm a
     predicate on Traj(D) = edge-paths, so Adm guards on this first: an injective, in-K, but
     non-edge-preserving nu (whose pushforward is not an edge-path) is correctly rejected rather
@@ -99,7 +100,7 @@ W = Sub(states=["w0","w1","w2","w3"],
         K=["w0","w1","w2"], C=20)
 # §7.1: Adm_s^fwd is the stay-in-K selector with K_s = X_s — trivially true on every
 # trajectory of the restricted forward-only skeleton, incl. the zero-length ("s1",).
-# S_adm is NOT the Adm predicate: it lists the two burden-carrying rooted trajectories
+# S_adm is NOT the Adm predicate: it lists two rooted trajectories, including the zero-length one
 # of the §7 narrative (kept for the demo display and the rooted reading).
 S_adm = {("s0",), ("s0","s1")}
 S = Sub(states=["s0","s1"], edges=[("s0","s1")], phi_edge={("s0","s1"):Fr(3)},
@@ -233,7 +234,7 @@ def Ev(up, dn, nu, max_len=2):
     return out
 
 def P5():
-    # Theorem 5(ii): X-aggregated L_{X+M}(alpha=0) = un-normalised pairing on every Ev object, and that
+    # Theorem 5(ii): X-aggregated L_{X+M}(alpha=0) = un-normalised pairing on every enumerated Ev object (at most two transitions per leg); that
     # pairing coincides with the NORMALISED Phi-cross (Def 7.6') ONLY on capacity-1 declarations.
     # Teeth (so this is NOT a self-confirming x==x check): (a) the alpha=0 path equals the raw pairing;
     # (b) on the toy (C != 1) the normalised Phi-cross DIFFERS from the raw pairing; (c) on the capacity-1
@@ -254,10 +255,10 @@ def P5():
             else:
                 check(norm != L, "toy (C != 1): normalised Phi-cross must DIFFER from the un-normalised pairing")
         check(nondegen >= 1, "P5 must exercise at least one burden-carrying Ev object")
-    e0 = (("w0", "w1"), ("s0", "s1"))               # designated-event anchor — falsifiable by ANY C/burden mutation
+    e0 = (("w0", "w1"), ("s0", "s1"))               # designated-event anchor — detects changes of this normalised pair
     check((W.Phi(e0[0]) / W.C, S.Phi(e0[1]) / S.C) == (Fr(1, 20), Fr(1)),
           "toy designated-event normalised Phi-cross must be (1/20, 1) per Prop 7.3")
-    return ("Thm 5(ii): alpha=0 L_{X+M} = un-normalised pairing on every Ev object; normalised Phi-cross "
+    return ("Thm 5(ii): alpha=0 L_{X+M} = un-normalised pairing on every enumerated Ev object (at most two transitions per leg); normalised Phi-cross "
             "DIFFERS on the toy (C!=1) and COINCIDES on the capacity-1 family — a falsifiable distinction, "
             "not a self-confirming x==x; designated-event normalised pair = (1/20, 1) (Prop 7.3)")
 
@@ -362,7 +363,7 @@ def P9():
 
 PROPS = [("P1 Def 2.1/2.2 typing", P1), ("P2 Prop 7.2 IE", P2), ("P3 Prop 7.3 statics", P3),
          ("P4 Prop 7.5 family", P4), ("P5 Thm 5(ii) X-mode", P5), ("P6 Thm 6 + Toy-M", P6),
-         ("P7 Thm 11 adjunctions", P7), ("P8 Alg 11.7 viability", P8),
+         ("P7 powerset adjunction instance", P7), ("P8 Alg 11.7 viability", P8),
          ("P9 Prop 7.5b M-enabled", P9)]
 if __name__ == "__main__":
     import time, sys; sys.stdout.reconfigure(encoding='utf-8')
@@ -370,5 +371,5 @@ if __name__ == "__main__":
     for name, fn in PROPS:
         msg = fn(); ok += 1
         print(f"[PASS] {name}: {msg}")
-    print(f"\n{ok}/{len(PROPS)} propositions verified by finite enumeration + arithmetic certificates "
+    print(f"\n{ok}/{len(PROPS)} core checks passed (finite instances + arithmetic certificates) "
           f"({time.time()-t0:.3f} s, stdlib only).")

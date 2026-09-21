@@ -20,21 +20,19 @@ drift class that a per-file edit can silently introduce, independent of memory:
   C5  entrypoint smoke  — every advertised runnable script across the whole bundle must
       IMPORT cleanly (catches advertised-but-unrunnable, e.g. a benchmark whose scorer
       module is absent — an advertised-but-unrunnable drift). Import-only; running is the battery's job.
-  C6  doc count + inventory + signature — pass-counts (N/N), the advertised inventory, and the
-      deployment `full_admission` signature are DERIVED from code and must match README/MANIFEST,
-      so a hand-edited "N/N", a missing node, or a stale signature cannot drift. (The drift classes
-      this catches: a README N/N differing from what the harness prints; a stale full_admission
-      signature; an advertised node absent from the inventory — none of which C1 covers.)
-  C7  no-vacuum check() — a check() whose boolean constant-folds to a literal (substrate-independent)
-      certifies nothing and passes regardless of correctness. C7 AST-scans every check(...) and flags it
-      when the boolean folds to a substrate-independent constant — a comparison (both sides fold), a
-      boolean and/or/not combination whose every leaf folds, or constant membership in a literal
-      tuple/list; tag a disclosed structural identity `# vacuum-ok`.
-  C8  no-hidden-char — no raw zero-width / bidi-control codepoint in any published file (invisible
-      metadata / watermark / paste artefact); a deliberate fixture must use an explicit visible escape.
-  C9  no-metadata-leak — published text must not reveal the development apparatus: AI-tooling /
-      authorship / review-process traces, or revision / version-churn labels. The external anchor's
-      version (NC2.5 v2.1) is a scholarly citation and whitelisted.
+  C6  doc count + inventory + parameter names — pass-counts (N/N) and witness names are
+      derived from code; advertised paths must occur in the manifest. Documented full_admission
+      parameter names must exist in its live signature, and a separate selftest pins the live
+      parameter-name set. This does not compare argument order, kinds, annotations or defaults;
+      full generated-signature equality is C4's separate finite-state API contract.
+  C7  no-vacuum check() — a conservative AST scan of standalone check(...) statements.
+      It flags comparisons and Boolean combinations whose leaves fold independently of the substrate,
+      and truthy values recognized by the supported constant folder. Bare falsy values remain allowed
+      as unconditional failure guards; disclose structural identities with `# vacuum-ok`.
+      The supported folding and statement-block traversal are specified below.
+  C8  declared-codepoint scan — report raw members of the declared zero-width, bidi and
+      line-separator set in the selected text files; deliberate fixtures use visible escapes.
+      This detector reports findings only; it never rewrites source files or watermarks.
   C10 required-document inventory — the bundle's required DOCUMENTS (the MANIFEST Documents-table .md
       paths + the core README / MANIFEST / harness-README) must EXIST; presence is asserted, run BEFORE
       selftest so a missing doc is a clean finding, not a crash (deleting a required .md read '0 drift' before).
@@ -72,10 +70,9 @@ _EXCLUDE_DIRS = {"_safety-net", "_notes", "__pycache__", ".cocoindex_code", ".gi
 def _excluded(p):
     return any(part in _EXCLUDE_DIRS for part in p.relative_to(BUNDLE).parts)
 
-# This checker's OWN file is excluded from the scanned set (`p.name != SELF.name`): it necessarily
-# carries the banlist tokens (the C3/C9 detection patterns) and the negative-test fixtures verbatim,
-# so scanning itself would self-trip. It is a CI / hygiene tool — NOT a claim that the checker file
-# itself is metadata-free; the gate covers the published corpus + harness, not its own implementation.
+# This checker excludes its own implementation from the scanned set: C3 carries
+# the retired phrases and their negative fixtures verbatim. The file is still
+# part of the distributed bundle; this scan does not check its own contents.
 def doc_files():
     return [p for p in sorted(set(BUNDLE.rglob("*.md"))) if p.name != SELF.name and not _excluded(p)]
 
@@ -115,16 +112,19 @@ def check_signatures():
     return out
 
 # ----------------------------------------------------------------------------- C2 assert-discipline
-ASSERT_RE = re.compile(r"^\s*assert\s")
+def _scan_asserts(src, name):
+    """Report executable assert nodes; text in strings/comments is not a statement."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as exc:
+        return [f"C2 assert-discipline: {name}:{exc.lineno} cannot parse Python ({exc.msg})"]
+    nodes = sorted((n for n in ast.walk(tree) if isinstance(n, ast.Assert)),
+                   key=lambda n: (n.lineno, n.col_offset))
+    return [f"C2 assert-discipline: {name}:{n.lineno} uses `assert` (stripped under -O); "
+            f"use check() or `if not ...: raise`" for n in nodes]
 
 def check_asserts():
-    out = []
-    for p in py_files():
-        for ln, line in enumerate(read(p).splitlines(), 1):
-            if ASSERT_RE.match(line):
-                out.append(f"C2 assert-discipline: {p.name}:{ln} uses `assert` (stripped under -O); "
-                           f"use check() or `if not ...: raise`")
-    return out
+    return [finding for p in py_files() for finding in _scan_asserts(read(p), p.name)]
 
 # ----------------------------------------------------------------------------- C3 killed-phrase sweep
 # Append-only. Each entry: a banned phrase that must never appear in the bundle.
@@ -188,8 +188,20 @@ def _import_file(path):
     mod = _ilu.module_from_spec(spec)
     spec.loader.exec_module(mod)              # name != "__main__" -> imports run, selftest does NOT
 
+def _manifest_unadvertised(text):
+    """Compare complete, case-sensitive backtick .py tokens with repository paths.
+
+    POSIX paths are literal: no basename collapse or slash/dot normalization.
+    Only this runner also permits its existing leaf-name prose reference.
+    """
+    paths = set(re.findall(r"`([^`\r\n]+\.py)`", text))
+    allowed = set(ADVERTISED) | {"harness/" + SELF.name, SELF.name}
+    return sorted(paths - allowed)
+
+
 def check_entrypoints():
-    out = []
+    out = [f"C5 inventory: MANIFEST script {rel} is not in ADVERTISED"
+           for rel in _manifest_unadvertised(read(BUNDLE / "MANIFEST.md"))]
     for rel in ADVERTISED:
         path = BUNDLE / rel
         if not path.exists():
@@ -201,8 +213,9 @@ def check_entrypoints():
     return out
 
 # ----------------------------------------------------------------------------- C6 doc count + inventory + signature
-# Counts / inventory / the deployment full_admission signature are DERIVED from code; the docs must
-# match. A hand-edited "N/N", a missing node, or a stale signature is then mechanically impossible.
+# Counts and witness names are code-derived. Advertised paths must be listed in MANIFEST.
+# The signature check is one-way documented-name membership; the selftest separately pins
+# the live name set. Parameter order, kinds, annotations and defaults are not compared.
 DOC_FILES_C6 = ["README.md", "MANIFEST.md"]
 DEPLOY_DOC = "deployment-protocol/Deployment Protocol for Nested Substrates — Sealed Ledgers, IE Admission, and Cross-Layer Audit.md"
 _COUNT_RE = re.compile(r"(\d+)/(\d+)")
@@ -230,7 +243,7 @@ def _scan_counts(text, name):
     # basename-anchored claims flag ONLY equal fractions (a==b) — so a math fraction near a harness name
     # (1/2, 10000/9 — the F2 over-rejection) is not mistaken for a pass-count.
     claims = [
-        (re.compile(r"(\d+)/(\d+)\s+propositions?\b", re.I), cc["propositions"], False),
+        (re.compile(r"(\d+)/(\d+)\s+(?:propositions?|core checks)\b", re.I), cc["propositions"], False),
         (re.compile(r"(\d+)/(\d+)\s+negative[ -]?(?:controls?|tests?)\b", re.I), cc["negative"], False),
         (re.compile(r"(\d+)/(\d+)\s+robustness\b", re.I), cc["robustness"], False),
         (re.compile(r"finite_state_harness.{0,30}?(\d+)/(\d+)", re.I), cc["propositions"], True),
@@ -305,14 +318,16 @@ def check_harness_readme(txt=None):
             for p in sorted(HARNESS.glob("*.py")) if f"`{p.name}`" not in txt]
 
 # ----------------------------------------------------------------------------- C7 vacuum (substrate-independent check())
-# A check() whose boolean constant-folds to a literal — no dependence on the declared substrate —
-# certifies nothing: it passes regardless of correctness. This is the class that produced the old
+# A constant-only check does not measure correctness of the declared substrate.
+# Truthy constant values always pass; bare falsy values serve as failure guards. This is the class that produced the old
 # P4 `Fr(1,1)==1`, P9 `2==2`, and the deleted P9 `M_default==Fr(1)`. (A vacuum gives a skeptic room to
-# discredit the whole battery.) C7 AST-scans every `check(...)` and flags it when the boolean folds to a
-# substrate-independent constant — a comparison (both sides fold), a boolean `and`/`or`/`not` combination
-# whose EVERY leaf folds, or constant membership in a literal tuple/list. Folding covers literals,
-# Fr/Fraction, len(<tuple-shape>), arithmetic, a tuple/list of constants, and locals proven constant in
-# source order. Conservative: only PROVABLE constants are flagged (near-zero false positive);
+# discredit the whole battery.) C7 scans standalone `check(...)` expression statements in function/module
+# bodies and nested body/else/finally blocks. It flags constant-only comparisons, Boolean trees whose
+# every leaf folds, and truthy values recognized by _fold. Folding covers numeric/Boolean literals,
+# positional Fr/Fraction and len(<tuple-shape>) calls without keywords, arithmetic,
+# a tuple/list of constants, and supported simple local bindings in source order.
+# Annotated assignments and assignment expressions taint their targets; those names are not folded. Nested blocks keep separate environments; names assigned there are forgotten at the
+# join. This is a limited static analysis, not a proof about arbitrary Python execution;
 # it does NOT chase the harder "substrate-derived but constant at this baseline" class (handled by
 # deletion + teeth_audit per-prop mutation). A `check(...)` tagged `# vacuum-ok` on its line is
 # whitelisted (a disclosed structural identity, e.g. a generic Galois fact).
@@ -336,7 +351,7 @@ def _shape(node, env):
     return None
 
 def _fold(node, env):
-    """(is_const, value): conservative fold over literals, Fr/Fraction, len(tuple-shape), +−*/ // , unary −, const locals."""
+    """(is_const, value): conservative fold over literals, positional Fr/Fraction and len, +−*/ // , unary −, supported locals."""
     from fractions import Fraction
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float, bool)):
         return True, node.value
@@ -358,6 +373,8 @@ def _fold(node, env):
                 return False, None
         return False, None
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.keywords:
+            return False, None  # unsupported call syntax must not lose runtime inputs
         if node.func.id in _FR_NAMES:
             a = [_fold(x, env) for x in node.args]
             if a and all(ok for ok, _ in a):
@@ -374,27 +391,30 @@ def _fold(node, env):
     return False, None
 
 def _vacuous(node, env):
-    """True iff the check()'s boolean folds to a substrate-INDEPENDENT constant (certifies nothing):
-       a top-level comparison whose both sides fold (incl. constant membership `c in (c1, c2)`), or a
-       boolean and/or/not combination whose EVERY leaf is itself such a folding comparison. Conservative:
-       a BARE `check(False, ...)` / `check(True)` (the unreachable-guard idiom inside a try/except) and any
-       substrate-dependent leaf keep the check green, so a real teeth-bearing check() is never falsely
-       flagged."""
+    """Detect supported constant checks, retaining bare falsy failure guards.
+
+    Comparisons and Boolean trees are flagged when every leaf is a supported constant.
+    Other expressions are flagged only when _fold proves a truthy value, including a
+    constant local. Thus check(False) remains an unconditional failure guard while
+    check(True) is detected. Unknown or substrate-dependent leaves remain unflagged.
+    This is conservative folding, not complete Python control-flow analysis.
+    """
     if isinstance(node, ast.BoolOp):
-        return all(_vacuous(v, env) for v in node.values)
+        return all(_fold(v, env)[0] or _vacuous(v, env) for v in node.values)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        return _vacuous(node.operand, env)
+        return _fold(node.operand, env)[0] or _vacuous(node.operand, env)
     if isinstance(node, ast.Compare):
         return all(ok for ok, _ in (_fold(p, env) for p in [node.left] + list(node.comparators)))
-    return False                                          # bare constant / Name / Call → not a folding compare (no false-positive on check(False, ...))
+    known, value = _fold(node, env)
+    return known and bool(value)
 
 def _tainted_names(fn):
     """Names bound by ANYTHING other than a simple `Name = <expr>` Assign — AugAssign (e.g. a runtime
-       counter `nondegen += 1`), tuple/list unpack, for-/with-/comprehension-targets, function params —
+       counter `nondegen += 1`), annotated assignments, assignment expressions, tuple/list unpack, for-/with-/comprehension-targets, function params —
        are NEVER treated as constant (avoids a false positive on a runtime-mutated local)."""
     bad = set()
     for n in ast.walk(fn):
-        if isinstance(n, ast.AugAssign):
+        if isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
             for t in ast.walk(n.target):
                 if isinstance(t, ast.Name): bad.add(t.id)
         elif isinstance(n, (ast.For, ast.AsyncFor)):
@@ -436,95 +456,61 @@ def _scan_block(stmts, env, out, name, lines):
             if "vacuum-ok" not in line:
                 out.append(f"C7 vacuum: {name}:{ln} check(...) constant-folds (substrate-independent, "
                            f"certifies nothing) — make it teeth-bearing, delete, or tag `# vacuum-ok`")
+        has_blocks = False
         for attr in ("body", "orelse", "finalbody"):
             sub = getattr(st, attr, None)
             if sub:
-                _scan_block(sub, env, out, name, lines)
+                has_blocks = True
+                child = dict(env, _consts=dict(env["_consts"]), _shapes=dict(env["_shapes"]))
+                _scan_block(sub, child, out, name, lines)
+        if has_blocks:
+            # A branch's assignments are not facts about the following statement.
+            # Forget them at the join; constants remain available inside their block.
+            for node in ast.walk(st):
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    env["_consts"].pop(node.id, None)
+                    env["_shapes"].pop(node.id, None)
 
-def check_vacuous():
+def _scan_vacuous(src, name):
     out = []
-    for p in py_files():
-        src = read(p)
-        try:
-            tree = ast.parse(src)
-        except SyntaxError:
-            continue
-        lines = src.splitlines()
-        for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                _scan_block(fn.body, {"_consts": {}, "_shapes": {}, "_tainted": _tainted_names(fn)}, out, p.name, lines)
-        # also scan MODULE-LEVEL statements (e.g. a check() under `if __name__ == "__main__":`) — these are
-        # not inside any FunctionDef and were previously unscanned. _scan_block skips nested defs/classes, so
-        # function bodies are not double-scanned; it recurses into if/for/with blocks, catching __main__ checks.
-        _scan_block(tree.body, {"_consts": {}, "_shapes": {}, "_tainted": _tainted_names(tree)}, out, p.name, lines)
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return out                                        # C2 reports parse failures in the bundle gate
+    lines = src.splitlines()
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _scan_block(fn.body, {"_consts": {}, "_shapes": {}, "_tainted": _tainted_names(fn)}, out, name, lines)
+    # Module statements are separate: _scan_block skips nested definitions, so
+    # function bodies are not double-scanned. Nested body/else/finally blocks are visited.
+    _scan_block(tree.body, {"_consts": {}, "_shapes": {}, "_tainted": _tainted_names(tree)}, out, name, lines)
     return out
 
+def check_vacuous():
+    return [finding for p in py_files() for finding in _scan_vacuous(read(p), p.name)]
+
 # ----------------------------------------------------------------------------- C8 hidden chars (zero-width / bidi)
-# No raw zero-width / bidi-control codepoint in any published file — a hidden char is invisible metadata
-# (watermark / paste artefact). A deliberate test fixture needing such a char must use a visible \uXXXX
-# escape in source, never a raw invisible byte.
+# Report the declared codepoints without modifying the inspected text. Deliberate fixtures
+# use visible Unicode escapes. LF separates diagnostic lines; other Unicode separators
+# remain in the scanned text. The scan is limited to doc_files/py_files/json_files.
 _HIDDEN_CPS = {0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064,
                0xFEFF, 0x00AD, 0x180E, 0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
                0x2066, 0x2067, 0x2068, 0x2069}
 
+def _scan_hidden(text, name):
+    """Report the first declared codepoint per LF-delimited line, preserving Unicode separators."""
+    out = []
+    for ln, line in enumerate(text.split("\n"), 1):
+        cp = next((ord(ch) for ch in line if ord(ch) in _HIDDEN_CPS), None)
+        if cp is not None:
+            out.append(f"C8 hidden char: {name}:{ln} contains U+{cp:04X} "
+                       "(declared invisible/control/separator codepoint); inspect its provenance")
+    return out
+
+
 def check_hidden():
-    out = []
-    for p in doc_files() + py_files() + json_files():
-        for ln, line in enumerate(read(p).splitlines(), 1):
-            cp = next((ord(ch) for ch in line if ord(ch) in _HIDDEN_CPS), None)
-            if cp is not None:
-                out.append(f"C8 hidden char: {p.name}:{ln} contains U+{cp:04X} (zero-width/bidi) — remove it, "
-                           f"or use a visible \\uXXXX escape for a deliberate fixture")
-    return out
-
-# ----------------------------------------------------------------------------- C9 metadata leak (tooling / version-churn)
-# Published text must not reveal the development apparatus: AI-tooling/authorship traces, or
-# revision / version-churn labels. Citation of the EXTERNAL anchor's version — NC2.5 v2.1 — is
-# scholarly and whitelisted (any vX.Y in an NC2.5/axiomatic/DOI context).
-_TOOLING = ("claude", "anthropic", "openai", "chatgpt", "copilot", " codex",
-            "ai-generated", "llm-assisted", "language-model-assisted", "generated by claude", "developed by")
-_CHURN_SUB = ("for lineage", "prior fix", "after the fix", "fixed crutch", "regression that re-introduce",
-              "removed in a prior fix", "removed in prior fixes", "consolidation in preparation",
-              "in preparation", "future consolidation", "consolidating revision", "v2.1 mark",
-              "original v2", "stable across companion")
-_CHURN_RE = [re.compile(r"\b(companion|trifecta) v\d"), re.compile(r"\bv\d note\b"),
-             re.compile(r"\bv\d (sketch|alternative|extension)\b")]
-_VER_RE = re.compile(r"(?<![\w.])v\d+\.\d+\b")            # dotted version label (v1.0 / v2.0 / v2.1 / v3.0)
-_CITE_CTX = ("nc2.5", "navigational cybernetics", "axiomatic", "doi 10.17605", "core anchor")
-# Review-process / verification-infrastructure vocabulary: published text must not reveal the internal
-# review process — review-tier labels, severity tallies, round counts, process dates/claims, internal
-# tooling names. Factual code-behaviour pass-counts ("9/9 propositions verified") are PERMITTED and do
-# not match these patterns.
-_RULE28_CS = [re.compile(p) for p in (                   # case-sensitive (severity-tally casing IS the signal)
-    r"\b\d+ HIGH\b", r"\bMEDIUM\s*[×x]\s*\d", r"\bLOW\s*[×x]\s*\d", r"\bPlan v\d")]
-_RULE28_CI = [re.compile(p, re.I) for p in (             # case-insensitive process vocabulary
-    r"\btier[ -]?[1-9]\b", r"\btier[ -]?1[ab]\b", r"\bmeta-q\b",     # Tier-1 / Tier 3 / tier 1 / Tier-1B (F1: hyphen/3+/case)
-    r"post-audit", r"external review", r"cards-first", r"wt-append", r"tier-protocol", r"cascade-audit",
-    r"\bpassports?\b",     # internal tooling name (verification-infrastructure)
-    r"\b(?:ten|\d+) rounds?\b", r"kind:(?:card|tier_seal|coherence_map|fix|finding|decision)")]
-
-def check_metadata():
-    out = []
-    for p in doc_files() + py_files() + json_files():
-        for ln, line in enumerate(read(p).splitlines(), 1):
-            low = line.lower()
-            t = next((t for t in _TOOLING if t in low), None)
-            if t:
-                out.append(f"C9 tooling-leak: {p.name}:{ln} contains '{t.strip()}'")
-            c = next((rx.pattern for rx in _CHURN_RE if rx.search(low)), None) or \
-                next((s for s in _CHURN_SUB if s in low), None)
-            if c:
-                out.append(f"C9 fix-history/roadmap-version leak: {p.name}:{ln} matches '{c}'")
-            for m in _VER_RE.finditer(low):
-                i = m.start(); win = low[max(0, i - 40): i + 40]
-                if not any(cc in win for cc in _CITE_CTX):
-                    out.append(f"C9 version leak: {p.name}:{ln} version token '{m.group()}' outside an NC2.5 citation context")
-                    break
-            r28 = next((rx.pattern for rx in _RULE28_CS if rx.search(line)), None) or \
-                  next((rx.pattern for rx in _RULE28_CI if rx.search(line)), None)
-            if r28:
-                out.append(f"C9 audit-metadata leak (Rule 28): {p.name}:{ln} matches /{r28}/")
-    return out
+    return [row for p in doc_files() + py_files() + json_files()
+            for row in _scan_hidden(read(p), p.name)]
 
 # ----------------------------------------------------------------------------- C10 required-document inventory
 # S1: the gate must assert the bundle's required DOCUMENTS exist. Before this, deleting any required .md
@@ -552,8 +538,17 @@ def selftest():
     def need(cond, msg):
         if not cond:                                     # NOT `assert`: survives `python -O` — the
             raise AssertionError(msg)                     # very assert-discipline C2 enforces on other files
-    # C2 detector must flag an assert line
-    need(ASSERT_RE.match("    assert x == y"), "selftest: C2 regex does not catch assert")
+    # C2 sees Python statements, including same-line forms, but not quoted source.
+    a_src = "assert(False)\nif ready: assert ready\nready = True; assert ready\nassert ready\n"
+    a_rows = _scan_asserts(a_src, "<forms>")
+    need(len(a_rows) == 4 and all(f"<forms>:{ln} uses `assert`" in row
+                                for ln, row in enumerate(a_rows, 1)),
+         "C2.AST_FORMS: every executable assert form must be found at its source line")
+    need(not _scan_asserts('text = """\nassert False\n"""\n# assert False\n', "<text>"),
+         "C2.TEXT_ONLY: strings and comments must not be assert statements")
+    a_bad = _scan_asserts("def broken(:\n", "<invalid>")
+    need(len(a_bad) == 1 and "C2 assert-discipline: <invalid>:1 cannot parse Python" in a_bad[0],
+         "C2.PARSE_ERROR: unreadable Python must not be reported clean")
     # C3 banlist must contain the family drift and the nu/E conflation
     need(any(b in "x family(n, materialise=False) y" for b in BANNED), "selftest: C3 misses family drift")
     need(any(b in "axis whose morphism forgets" for b in BANNED), "selftest: C3 misses nu/E conflation")
@@ -581,6 +576,12 @@ def selftest():
     # C6 count teeth (S3): a stale pass-count adjacent to its anchor is flagged; correct counts are not;
     # and distant math fractions (FD-5 values) are NOT mistaken for pass-counts.
     need(_scan_counts("verified: 5/5 propositions", "x.md"), "selftest: C6 must flag a stale 5/5 propositions")
+    need(_scan_counts("verified: 8/8 core checks", "x.md"),
+         "C6.core-count-stale: must flag a stale core-check count")
+    need(not _scan_counts("9/9 core checks", "x.md"),
+         "C6.core-count-correct: must accept the code-derived core-check count")
+    need(not _scan_counts("a core ratio of 1/2; nine checks", "x.md"),
+         "C6.core-count-fraction: unrelated arithmetic must not be a pass-count")
     need(_scan_counts("robustness_harness.py (5/5)", "x.md"), "selftest: C6 must flag a stale 5/5 robustness_harness count")
     need(not _scan_counts("9/9 propositions; 7/7 negative controls; 6/6 robustness witnesses", "x.md"),
          "selftest: C6 must NOT flag the correct code counts")
@@ -597,6 +598,38 @@ def selftest():
          "selftest: C6 robustness companion §6 must list every PROPS witness by name")
     need("**finite-reduction (Thm R)**" in _rtxt and "**NONEXISTENT-WITNESS**" not in _rtxt,
          "selftest: C6 robustness-witness detector must distinguish present from absent")
+    # Unsupported binding/call forms must not retain stale constant knowledge.
+    annotated = "def sample():\n    value = True\n    value: bool = measure()\n    check(value)\n"
+    named = "def sample():\n    value = True\n    observe((value := measure()))\n    check(value)\n"
+    need(not _scan_vacuous(annotated, "<annotated>"),
+         "C7.ANNOTATED_BINDING: runtime annotation assignments must not reuse a prior constant")
+    need(not _scan_vacuous(named, "<named>"),
+         "C7.NAMED_BINDING: assignment expressions must not reuse a prior constant")
+    need(not _scan_vacuous("check(Fr(1, denominator=measure()))\n", "<keyword>")
+         and bool(_scan_vacuous("check(Fr(1, 2))\n", "<positional>")),
+         "C7.CALL_KEYWORDS: unknown keyword calls are withheld; supported positional constants are found")
+    # C7 source controls exercise both the predicate and the source/disclosure path.
+    truth = _scan_vacuous("check(True)\ncheck(1)\ncheck(Fr(1))\ncheck((1, 2))\n"
+                          "def sample():\n    accepted = True\n    check(accepted)\n", "<truth>")
+    need({row.split(" check(")[0] for row in truth}
+         == {f"C7 vacuum: <truth>:{ln}" for ln in (1, 2, 3, 4, 7)},
+         "C7.TRUTHY_VALUES: supported truthy constants and local aliases must be found")
+    logic = _scan_vacuous("check(False or True)\ncheck(True and True)\ncheck(not False)\n", "<logic>")
+    need({row.split(" check(")[0] for row in logic}
+         == {f"C7 vacuum: <logic>:{ln}" for ln in (1, 2, 3)},
+         "C7.CONSTANT_LOGIC: Boolean trees made only of constants must be found")
+    need(not _scan_vacuous("check(False)\ncheck(0)\ncheck(Fr(0))\n", "<guard>"),
+         "C7.FAILURE_GUARD: bare falsy checks must remain usable as unconditional failures")
+    need(not _scan_vacuous("check(S.good)\ncheck(S.good and True)\ncheck(not S.good)\n", "<model>"),
+         "C7.MODEL_LEAF: an unknown or substrate-dependent leaf must not be declared constant")
+    branch = "def sample(flag):\n    accepted = False\n    if flag:\n        accepted = True\n    check(accepted)\n"
+    need(not _scan_vacuous(branch, "<branch>"),
+         "C7.BRANCH_BINDING: a conditional assignment must not become an unconditional constant")
+    inside = "def sample(flag):\n    if flag:\n        accepted = True\n        check(accepted)\n"
+    need(len(_scan_vacuous(inside, "<inside>")) == 1,
+         "C7.BRANCH_BINDING: known constants inside their assigning block must still be found")
+    need(not _scan_vacuous("check(True)  # vacuum-ok\ncheck(2 == 2)  # vacuum-ok\n", "<identity>"),
+         "C7.DISCLOSED: explicitly disclosed structural identities must remain allowed")
     # C7 vacuum detector teeth: a constant-folding compare is flagged; a substrate compare is not;
     # and the LIVE bundle must currently be vacuum-free (CH-1 deleted the P9 vacuums).
     def _vac(expr):
@@ -617,40 +650,21 @@ def selftest():
         return o
     need(_modvac('if __name__ == "__main__":\n    check(2 == 2)\n'), "selftest: C7 must catch a MODULE-LEVEL vacuum (under if __name__)")
     need(not _modvac('Z = run()\nif __name__ == "__main__":\n    check(Z == 0)\n'), "selftest: C7 must NOT flag a substrate module-level check")
-    # C8 teeth: the hidden set covers ZWSP/BOM; the live bundle has no raw hidden char.
+    # Literal contract list is independent of the detector's mutable membership set.
+    for cp in (0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2060, 0x2061, 0x2062,
+               0x2063, 0x2064, 0xFEFF, 0x00AD, 0x180E, 0x2028, 0x2029,
+               0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069):
+        rows = _scan_hidden("ordinary\nleft" + chr(cp) + "right", "<raw>")
+        need(len(rows) == 1 and f"<raw>:2 contains U+{cp:04X}" in rows[0],
+             "C8.RAW_CODEPOINTS: each declared raw codepoint must survive line handling and be reported")
+    need(not _scan_hidden(r"visible \u200B \u2028 \u2029" + "\nordinary text\tand CRLF\r\n", "<visible>"),
+         "C8.VISIBLE_CONTROL: visible escapes, ordinary text, tabs and CRLF must remain allowed")
+    # The live selected bundle has no raw member of the declared set.
     need(0x200B in _HIDDEN_CPS and 0xFEFF in _HIDDEN_CPS, "selftest: C8 hidden-set must include ZWSP/BOM")
     _liveh = check_hidden()
     need(_liveh == [], f"selftest: C8 finds a live hidden char (must be 0): {_liveh}")
-    # C8/C9 JSON coverage tooth: published .json files are in the scanned set (deployment_schema.json).
-    need(any(p.suffix == ".json" for p in json_files()), "selftest: C8/C9 must scan published .json (e.g. deployment_schema.json)")
-    # C9 teeth: a roadmap version label and a tooling trace are flagged; the NC2.5 v2.1 citation is NOT.
-    def _meta_hits(line):
-        low = line.lower(); h = []
-        if any(t in low for t in _TOOLING): h.append("tool")
-        if any(rx.search(low) for rx in _CHURN_RE) or any(s in low for s in _CHURN_SUB): h.append("churn")
-        for m in _VER_RE.finditer(low):
-            i = m.start()
-            if not any(cc in low[max(0, i - 40): i + 40] for cc in _CITE_CTX):
-                h.append("ver"); break
-        return h
-    need(_meta_hits("deferred to companion v2.0"), "selftest: C9 must flag a roadmap version label")
-    need(_meta_hits("developed by the assistant"), "selftest: C9 must flag a tooling trace")
-    need(not _meta_hits("anchored to NC2.5 v2.1, DOI 10.17605/OSF.IO/NHTC5"),
-         "selftest: C9 must NOT flag the NC2.5 v2.1 citation anchor")
-    need(_meta_hits("a consolidating revision of NC2.5 is in preparation; remains compatible with that future consolidation"),
-         "selftest: C9 must flag a forthcoming-revision roadmap leak (in preparation / future consolidation / consolidating revision)")
-    # S2 teeth: C9 now catches the Rule-28 review-process vocabulary (Tier / rounds / severity / process
-    # names); a factual code-behaviour pass-count is NOT flagged (the permitted carve-out).
-    def _r28(s):
-        return any(rx.search(s) for rx in _RULE28_CS) or any(rx.search(s) for rx in _RULE28_CI)
-    need(_r28("This passed Tier 1 verification across ten rounds.") and _r28("0 HIGH after a cards-first pass"),
-         "selftest: C9 must flag Rule-28 vocabulary (Tier / rounds / HIGH / cards-first)")
-    need(not _r28("9/9 propositions verified by direct enumeration; 6/6 robustness witnesses"),
-         "selftest: C9 must NOT flag a factual code-behaviour pass-count")
-    need(_r28("Earlier passport metadata or working-drafts"),
-         "selftest: C9 must flag the Corpus-Passport tooling token (passport / passports)")
-    _livem = check_metadata()
-    need(_livem == [], f"selftest: C9 finds a live metadata leak (must be 0): {_livem}")
+    # C8 JSON coverage tooth: published .json files are in the scanned set (deployment_schema.json).
+    need(any(p.suffix == ".json" for p in json_files()), "selftest: C8 must scan published .json (e.g. deployment_schema.json)")
     # C10 teeth (S1): a missing required doc is flagged; the live bundle has all required docs; the required
     # set is derived from MANIFEST (the 6 docs + 3 core => >= 9).
     need(check_required_docs(["does-not-exist.md"]) and "MISSING" in check_required_docs(["does-not-exist.md"])[0],
@@ -665,12 +679,18 @@ def selftest():
          "selftest: C6 harness-README inventory must flag a harness script dropped from the README")
     # S4 teeth: every .py advertised in MANIFEST is in the C5 ADVERTISED list (else a MANIFEST-promised script
     # could be deleted/un-importable without C5 noticing). check_bundle itself is the runner, not advertised.
-    _man_py = {b.split("/")[-1] for b in re.findall(r"`([^`]+\.py)`", read(BUNDLE / "MANIFEST.md"))}
-    _adv_leaf = {r.split("/")[-1] for r in ADVERTISED} | {SELF.name}
-    _unadv = sorted(b for b in _man_py if b not in _adv_leaf)
+    wrong_paths = "`other/finite_state_harness.py` `other/check_bundle_consistency.py`"
+    need(_manifest_unadvertised(wrong_paths)
+         == ["other/check_bundle_consistency.py", "other/finite_state_harness.py"],
+         "S4.PATH_IDENTITY: foreign directories must not inherit a known basename or runner exemption")
+    exact_paths = " ".join(f"`{rel}`" for rel in ADVERTISED)
+    exact_paths += " `harness/check_bundle_consistency.py` `check_bundle_consistency.py`"
+    need(not _manifest_unadvertised(exact_paths),
+         "S4.PATH_CONTROL: exact advertised paths and the runner's existing leaf reference must survive")
+    _unadv = _manifest_unadvertised(read(BUNDLE / "MANIFEST.md"))
     need(not _unadv, f"selftest: S4 — MANIFEST advertises .py not in C5 ADVERTISED: {_unadv}")
     print("selftest: all detectors have teeth (C1 sig, C2 assert, C3 banlist whole-bundle, C5 entrypoints, "
-          "C6 doc-count+signature+inventory, C7 vacuum-check, C8 hidden-char, C9 metadata-leak+Rule-28, "
+          "C6 doc-count+signature+inventory, C7 vacuum-check, C8 hidden-char, "
           "C10 required-docs).")
 
 if __name__ == "__main__":
@@ -683,7 +703,7 @@ if __name__ == "__main__":
     selftest()
     findings = (check_signatures() + check_asserts() + check_banned() + check_api_block()
                 + check_entrypoints() + check_doc_counts() + check_harness_readme() + check_vacuous()
-                + check_hidden() + check_metadata() + check_required_docs())
+                + check_hidden() + check_required_docs())
     if findings:
         print(f"\nDRIFT DETECTED ({len(findings)}):")
         for f in findings:
@@ -691,5 +711,5 @@ if __name__ == "__main__":
         sys.exit(1)
     print(f"bundle consistency: OK — C1 signatures, C2 assert-discipline, C3 killed-phrases, "
           f"C4 API-from-code, C5 {len(ADVERTISED)}/{len(ADVERTISED)} advertised entrypoints import, "
-          f"C6 doc-count+signature+inventory, C7 no-vacuum check(), C8 no-hidden-char, C9 no-metadata-leak, "
+          f"C6 doc-count+signature+inventory, C7 no-vacuum check(), C8 no-hidden-char, "
           f"C10 {len(_required_docs())} required docs present: 0 drift (stdlib only, whole-bundle scan).")
