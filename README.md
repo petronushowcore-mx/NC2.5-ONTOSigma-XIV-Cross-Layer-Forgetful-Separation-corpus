@@ -10,6 +10,8 @@ This repository contains four interlocking works from the NC2.5 (Navigational Cy
 **Bundle DOI:** 10.17605/OSF.IO/KAGMH (single OSF deposit covering all four corpus works + the robustness companion + the deployment-protocol node + verification harness as one citable unit)  
 **Axiomatic core anchor:** NC2.5 v2.1, DOI 10.17605/OSF.IO/NHTC5
 
+> GitHub does not show all formulas in these files correctly. For *Nested Substrates and the Frame-Relative Derivative*, [the article on petronus.eu](https://petronus.eu/blog/onto-xiv-nested-substrates/) shows all of them. Unsigned PDF reading copies of the other parts that lose formulas are in [reading-copies/](reading-copies/). The signed originals are in the OSF deposit [10.17605/OSF.IO/KAGMH](https://doi.org/10.17605/OSF.IO/KAGMH).
+
 ### Run it
 
 Python 3, standard library only, nothing to install:
